@@ -364,11 +364,24 @@ class Hub:
         c = self.controllers.get(s["id"])
         folder = session.project_path(s)
         busy = bool(c and (c.busy or c.elsewhere))
+        if c:
+            cfg = c.agent.cfg
+        else:
+            try:
+                cfg = json.loads((s["path"] / "config.json").read_text(encoding="utf-8"))
+                if not isinstance(cfg, dict):
+                    cfg = {}
+            except (OSError, ValueError):
+                cfg = {}
+        meta = s.get("meta") or {}
         return {"id": s["id"], "title": s.get("title") or "", "updated": s["updated"], "asked": s["asked"],
                 "project": Path(folder).name if folder else "No project", "project_path": folder,
                 "branch": (s.get("worktree") or {}).get("branch") or "",
+                "model": str(cfg.get("model") or ""),
+                "connection": str(cfg.get("connection_id") or ""),
+                "service": ui.service_text(cfg, str(meta.get("auth") or "")),
                 "calls": s.get("turns", 0), "busy": busy,
-                "status": session_status(s["path"], s.get("meta"), busy=busy),
+                "status": session_status(s["path"], meta, busy=busy),
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived")),
                 "parent_id": s.get("parent_id") or None}
 

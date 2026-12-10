@@ -105,7 +105,8 @@ view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conver
 view.nextParent = null;                                       // { id, title } when starting a child session
 view.unfolded = new Set();                            // projects showing every session, not only the latest few
 view.next = recall("next", null);                     // the model and effort picked before there is a session
-view.groupBy = recall("groupBy", "project") === "recent" ? "recent" : "project";
+const GROUP_MODES = new Set(["project", "recent", "agent"]);
+view.groupBy = GROUP_MODES.has(recall("groupBy", "project")) ? recall("groupBy", "project") : "project";
 
 // One fetch's answer, as api() and the group fetches both read one: a 401/403 is the page outliving its server
 // (STALE), anything else not-ok raises the server's message. The group fetches share this so they cannot show
@@ -2443,6 +2444,10 @@ function commandPalette() {
             label: "Group sessions by project", detail: "Conversations and Projects",
             run: () => setGroupBy("project"),
           }] : []),
+          ...(view.groupBy !== "agent" && matches("Group sessions by agent") ? [{
+            label: "Group sessions by agent", detail: "Model and connection",
+            run: () => setGroupBy("agent"),
+          }] : []),
           ...(view.overview?.no_project?.archived && matches("Archived conversations")
             ? [{ label: "Archived conversations", detail: String(view.overview.no_project.archived),
               run: () => showArchived(view.overview.no_project) }] : []),
@@ -3212,7 +3217,7 @@ function orderRecent(sessions) {
 }
 
 function setGroupBy(mode) {
-  const next = mode === "recent" ? "recent" : "project";
+  const next = GROUP_MODES.has(mode) ? mode : "project";
   if (view.groupBy === next) return;
   view.groupBy = next;
   keep("groupBy", next);
@@ -3225,27 +3230,36 @@ function groupMenu(anchor) {
     "Group sessions",
     [tick(view.groupBy === "project", "By project"), () => setGroupBy("project")],
     [tick(view.groupBy === "recent", "Recently changed"), () => setGroupBy("recent")],
+    [tick(view.groupBy === "agent", "By agent"), () => setGroupBy("agent")],
   ]);
+}
+
+function agentGroupInfo(s) {
+  const model = s.model ? modelLabel(s.model) : "Unknown agent";
+  const service = s.service || "";
+  return { key: `${s.model || ""} ${service}`, label: model, service };
 }
 
 function drawSessionLists() {
   const conversations = $("conversation-list"), list = $("project-list"), recentList = $("recent-list");
-  const results = $("session-search"), pinnedList = $("pinned-list");
+  const agentList = $("agent-list"), results = $("session-search"), pinnedList = $("pinned-list");
   pinnedList.replaceChildren();
   conversations.replaceChildren();
   list.replaceChildren();
   recentList.replaceChildren();
+  agentList.replaceChildren();
   results.replaceChildren();
   const q = view.filter.trim().toLowerCase();
-  const byRecent = view.groupBy === "recent";
+  const byRecent = view.groupBy === "recent", byAgent = view.groupBy === "agent";
   // conversations outside a project are listed once there are some: an empty heading is not worth its room
   const loose = view.overview?.no_project;
   const none = !loose || (!loose.sessions.length && !loose.archived);
   const pinned = view.overview?.pinned || [];
   $("pinned").hidden = Boolean(q) || !pinned.length;
-  $("conversations").hidden = Boolean(q) || byRecent || none;
-  $("projects").hidden = Boolean(q) || byRecent;
+  $("conversations").hidden = Boolean(q) || byRecent || byAgent || none;
+  $("projects").hidden = Boolean(q) || byRecent || byAgent;
   $("recent").hidden = Boolean(q) || !byRecent;
+  $("agents").hidden = Boolean(q) || !byAgent;
   results.hidden = !q;
   stackHeads();
   const projects = view.overview?.projects || [];
@@ -3300,6 +3314,41 @@ function drawSessionLists() {
       }));
       recentList.append(all);
     }
+  } else if (byAgent) {
+    const groups = new Map();
+    for (const s of orderRecent(recentSessions(view.overview))) {
+      const info = agentGroupInfo(s);
+      if (!groups.has(info.key)) groups.set(info.key, { ...info, rows: [] });
+      groups.get(info.key).rows.push(s);
+    }
+    const ordered = [...groups.values()].sort((a, b) => {
+      const aBusy = a.rows.some((r) => r.busy) ? 0 : 1, bBusy = b.rows.some((r) => r.busy) ? 0 : 1;
+      if (aBusy !== bBusy) return aBusy - bBusy;
+      const aAt = a.rows[0]?.updated || a.rows[0]?.asked || 0;
+      const bAt = b.rows[0]?.updated || b.rows[0]?.asked || 0;
+      return bAt - aAt;
+    });
+    for (const g of ordered) {
+      const box = el("section", "agent-group");
+      const head = el("div", "agent-head");
+      head.append(el("span", "agent-name", g.label));
+      if (g.service) head.append(el("span", "agent-service", g.service));
+      box.append(head);
+      for (const s of g.rows) box.append(sessionRow(s, s.project || "No project"));
+      agentList.append(box);
+    }
+    if (!ordered.length) agentList.append(el("div", "none", "No sessions yet"));
+    const more = (view.overview?.recent_total || 0) - (view.overview?.recent?.length || 0);
+    if (more > 0) {
+      const all = el("button", "all projects", `Show ${more} more`);
+      all.type = "button";
+      all.addEventListener("click", guard(async () => {
+        all.disabled = true;
+        view.recentShown = (view.overview?.recent?.length || 0) + 60;
+        await loadOverview();
+      }));
+      agentList.append(all);
+    }
   } else {
     if (!none) appendSessions(conversations, loose);
     for (const p of projects) {
@@ -3329,7 +3378,7 @@ function drawSessionLists() {
 
 // The sidebar's section headings stay in sight: one whose list is above the fold stacks at the top, one whose list is
 // below it at the bottom. Clicked there it scrolls to its list; in its place it folds the list away.
-const SECTIONS = ["pinned", "conversations", "projects", "recent"];
+const SECTIONS = ["pinned", "conversations", "projects", "recent", "agents"];
 function stackHeads() {
   const shown = SECTIONS.filter((id) => !$(id).hidden);
   for (const id of SECTIONS) {
@@ -6167,6 +6216,7 @@ $("add-project").append(icon("plus"));
 $("new-conversation").append(icon("plus"));
 $("group-sessions").append(icon("listFilter"));
 $("group-recent").append(icon("listFilter"));
+$("group-agents").append(icon("listFilter"));
 for (const id of SECTIONS) setupSection(id);
 $("sessions").addEventListener("scroll", markStuck, { passive: true });
 new ResizeObserver(markStuck).observe($("sessions"));
@@ -6487,6 +6537,7 @@ $("add-project").addEventListener("click", () => addProject());
 $("new-conversation").addEventListener("click", newConversation);
 $("group-sessions").addEventListener("click", () => groupMenu($("group-sessions")));
 $("group-recent").addEventListener("click", () => groupMenu($("group-recent")));
+$("group-agents").addEventListener("click", () => groupMenu($("group-agents")));
 
 // Typing with nothing to type into (after clicking the conversation, say) writes in the message input, as chat apps
 // do. Not over a control that takes keys of its own, nor in a dialog.

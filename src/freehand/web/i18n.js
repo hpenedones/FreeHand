@@ -271,6 +271,8 @@
     "Add a project": "添加项目", "Add a project: a folder to work in": "添加项目：选择一个工作文件夹",
     "Group sessions": "会话分组", "By project": "按项目", "✓ By project": "✓ 按项目",
     "Recently changed": "最近更新", "✓ Recently changed": "✓ 最近更新",
+    "By agent": "按智能体", "✓ By agent": "✓ 按智能体", "Unknown agent": "未知模型",
+    "Group sessions by agent": "按智能体分组会话", "Model and connection": "模型与连接",
     "Today": "今天", "Yesterday": "昨天", "Previous 7 days": "过去 7 天",
     "Previous 30 days": "过去 30 天", "Older": "更早",
     "Group sessions by project": "按项目分组会话", "Group sessions by recently changed": "按最近更新分组会话",

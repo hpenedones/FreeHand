@@ -354,7 +354,7 @@ def test_group_sessions_by_recently_changed(tmp_path, chrome_page, isolated_home
         page.eval("$('group-sessions').click()")
         page.wait_for("Boolean(document.querySelector('.pop'))")
         menu_items = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
-        assert menu_items == ["✓ By project", "Recently changed"]
+        assert menu_items == ["✓ By project", "Recently changed", "By agent"]
         page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === 'Recently changed')"
                   ".click()")
         page.wait_for("!$('recent').hidden && $('projects').hidden && $('conversations').hidden")
@@ -409,7 +409,7 @@ def test_group_sessions_by_recently_changed(tmp_path, chrome_page, isolated_home
         page.wait_for("Boolean(document.querySelector('.pop'))")
         page.eval("freehandLanguage('zh')")
         assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [
-            "按项目", "✓ 最近更新"]
+            "按项目", "✓ 最近更新", "按智能体"]
         page.eval("closeMenus(); freehandLanguage('en')")
 
         # Pagination ("Show N more") requests more recent sessions from /api/state
@@ -435,6 +435,73 @@ def test_group_sessions_by_recently_changed(tmp_path, chrome_page, isolated_home
                   ".find(b => b.querySelector('.name').textContent === 'Group sessions by recently changed').click()")
         page.wait_for("!$('recent').hidden && $('projects').hidden")
         assert s_today and s_week and s_month
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+
+def test_group_sessions_by_agent(tmp_path, chrome_page, isolated_home):
+    """By agent groups sessions by model and connection, floats busy agents first, and persists."""
+    import os
+    import time
+
+    proj = (tmp_path / "repo").resolve()
+    proj.mkdir()
+    session.set_trust(proj, True)
+    httpd, hub = server.make_server(proj, 0)
+    now = time.time()
+
+    def make(title, model, provider, updated):
+        c = hub.create(proj)
+        c.agent.cfg.update(model=model, provider=provider)
+        session._atomic_write_json(c.dir / "config.json", c.agent.cfg)
+        session._atomic_write_json(c.dir / "messages.json", [{"time": updated, "text": title}])
+        meta_dir = c.dir / ".state"
+        meta_dir.mkdir(exist_ok=True)
+        meta = meta_dir / "meta.json"
+        session._atomic_write_json(meta, {"turn": 1})
+        os.utime(meta, (updated, updated))
+        data = json.loads((c.dir / "session.json").read_text(encoding="utf-8"))
+        data["title"] = title
+        session._atomic_write_json(c.dir / "session.json", data)
+        return c.dir.name
+
+    s_claude = make("Claude task", "claude-opus-5-5", "anthropic", now - 30)
+    s_gemini = make("Gemini task", "google/gemini-4-neon", "openai-chat", now - 120)
+    s_claude_old = make("Earlier Claude", "claude-opus-5-5", "anthropic", now - 300)
+
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        page = chrome_page
+        page.set_viewport(1280, 900)
+        url = server.address(httpd, hub)
+        page.navigate(url)
+        page.wait_for("Boolean(view.overview) && !$('projects').hidden")
+
+        # Switch to By agent via #group-sessions menu
+        page.eval("$('group-sessions').click()")
+        page.wait_for("Boolean(document.querySelector('.pop'))")
+        page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === 'By agent').click()")
+        page.wait_for("!$('agents').hidden && $('projects').hidden && $('recent').hidden")
+
+        groups = page.eval("""[...document.querySelectorAll('#agents .agent-group')].map(g => ({
+            name: g.querySelector('.agent-name').textContent,
+            rows: [...g.querySelectorAll('.row .name')].map(n => n.textContent),
+        }))""")
+        assert [g["rows"] for g in groups] == [["Claude task", "Earlier Claude"], ["Gemini task"]]
+
+        # Busy agent group floats to the top
+        page.eval(f"view.overview.recent.find(r => r.id === {s_gemini!r}).busy = true; drawSessions()")
+        first_rows = page.eval("[...document.querySelectorAll('#agents .agent-group')[0]"
+                               ".querySelectorAll('.row .name')].map(n => n.textContent)")
+        assert first_rows == ["Gemini task"]
+
+        # Preference persists across reload
+        page.navigate(url)
+        page.wait_for("Boolean(view.overview) && !$('agents').hidden && $('projects').hidden")
+        assert s_claude and s_claude_old
         assert not page.exceptions
     finally:
         httpd.shutdown()
