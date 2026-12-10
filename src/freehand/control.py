@@ -36,6 +36,23 @@ IMAGES_MAX = 8
 
 
 
+def session_status(d: Path, meta: dict[str, Any] | None, *, busy: bool) -> str:
+    """The last turn's outcome (for Activity, the sidebar's Resume button, and the session menu)."""
+    outcome = ""
+    try:
+        ended = json.loads((d / ".state" / "workbench.json").read_text(encoding="utf-8"))
+        if isinstance(ended, dict):
+            outcome = str(ended.get("outcome") or "")
+    except (OSError, ValueError):
+        pass
+    if outcome:
+        return outcome
+    m = meta or {}
+    if not busy and m.get("status") == "running":
+        return "interrupted" if (m.get("turn") or m.get("model_calls")) else ""
+    return str(m.get("status") or "")
+
+
 def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] | None:
     """What a turn is at after *event*: thinking, writing, running a command (its first line) or another tool,
     retrying, compacting; None once it ended. Events that say nothing new keep *was*.
@@ -300,6 +317,7 @@ class Controller:
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "parent_id": info.get("parent_id") or None,
+                "status": session_status(self.dir, m, busy=bool(self.busy or self.elsewhere)),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,

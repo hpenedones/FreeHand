@@ -396,6 +396,51 @@ def test_activity_resume_single_and_all_failed_sessions(chrome_page, client):
     assert "Resumed 2 sessions" in page.eval("$('toasts').textContent")
     assert not page.exceptions
 
+
+def test_sidebar_row_and_menu_resume_failed_session(chrome_page, client):
+    from test_no_project import record
+
+    bad, ok = create(client, True), create(client, True)
+    record(client.hub.controller(bad).dir, "Failed job", 1)
+    record(client.hub.controller(ok).dir, "Clean job", 1)
+    client.hub.controller(bad).emit({"type": "turn_end", "status": "error", "summary": "Timeout"})
+    client.hub.controller(ok).emit({"type": "turn_end", "status": "replied", "summary": ""})
+    page = chrome_page
+    start(page, client, ok)
+    page.wait_for(f"""Boolean(document.querySelector('[data-menu="session:{bad}"]'))""")
+    page.eval("""(() => {
+        window.__resumed = [];
+        const orig = api;
+        api = (path, body) => {
+            if (path.endsWith('/message')) {
+                window.__resumed.push([path, body.text]);
+                return Promise.resolve({result: 'started'});
+            }
+            return orig(path, body);
+        };
+    })()""")
+    # failed row has .row-resume and .dot.failed; clean row has neither
+    assert page.eval(f"""Boolean(document.querySelector('[data-menu="session:{bad}"]')"""
+                     f""".closest('.row').querySelector('.row-resume'))""")
+    assert page.eval(f"""Boolean(document.querySelector('[data-menu="session:{bad}"]')"""
+                     f""".closest('.row').querySelector('.dot.failed'))""")
+    assert not page.eval(f"""Boolean(document.querySelector('[data-menu="session:{ok}"]')"""
+                         f""".closest('.row').querySelector('.row-resume'))""")
+    # clicking the inline Resume button next to the session name
+    page.eval(f"""document.querySelector('[data-menu="session:{bad}"]')"""
+              f""".closest('.row').querySelector('.row-resume').click()""")
+    page.wait_for("window.__resumed.length === 1")
+    assert page.eval("window.__resumed[0]") == [f"/api/sessions/{bad}/message", "Continue from where you left off."]
+    # opening the session's ⋯ menu includes Resume at the top
+    page.eval(f"""document.querySelector('[data-menu="session:{bad}"]').click()""")
+    page.wait_for("Boolean(document.querySelector('.pop'))")
+    items = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+    assert items[0] == "Resume"
+    page.eval("window.__resumed = []; document.querySelector('.pop button').click()")
+    page.wait_for("window.__resumed.length === 1")
+    assert page.eval("window.__resumed[0]") == [f"/api/sessions/{bad}/message", "Continue from where you left off."]
+    assert not page.exceptions
+
 def test_a_turn_says_what_it_is_doing():
     from freehand.control import doing
 

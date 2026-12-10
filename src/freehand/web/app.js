@@ -1158,6 +1158,7 @@ const RESUMABLE_STATUSES = new Set([
   "error", "failed", "interrupted", "stopped_usage_limit", "stopped_max_turns", "stopped_max_cost",
 ]);
 const RESUME_TEXT = "Continue from where you left off.";
+const canResumeSession = (s) => Boolean(s && !s.busy && !s.elsewhere && RESUMABLE_STATUSES.has(s.status));
 
 function filesChip(ev) {
   const added = ev.files.reduce((n, f) => n + (f.added || 0), 0);
@@ -2964,11 +2965,13 @@ function sessionRow(s, meta, tree = null) {
   if (s.id === view.session) row.setAttribute("aria-current", "page");
   row.classList.toggle("unread", unread);
   row.tabIndex = 0;
-  if (s.busy || unread) {
-    const dot = el("span", "dot " + (s.busy ? "working" : "unread"));
+  const failed = canResumeSession(s);
+  if (s.busy || failed || unread) {
+    const kind = s.busy ? "working" : failed ? "failed" : "unread";
+    const dot = el("span", "dot " + kind);
     // the sidebar is drawn again every few seconds: the flow keeps its phase from the clock, so it never jumps
     if (s.busy) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
-    dot.title = s.busy ? "working" : "finished since you last looked";
+    dot.title = s.busy ? "working" : failed ? "stopped or failed" : "finished since you last looked";
     dot.setAttribute("role", "img");
     dot.setAttribute("aria-label", dot.title);
     row.append(dot);
@@ -3027,6 +3030,19 @@ function sessionRow(s, meta, tree = null) {
       drawSessions();
     });
     extras.push(toggle);
+  }
+  if (failed) {
+    const resumeBtn = el("button", "icon row-resume");
+    resumeBtn.type = "button";
+    resumeBtn.title = "Resume session";
+    resumeBtn.setAttribute("aria-label", `Resume ${s.title || "this session"}`);
+    resumeBtn.append(icon("play"));
+    resumeBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      resumeBtn.disabled = true;
+      void resumeById(s.id).finally(() => { resumeBtn.disabled = false; });
+    });
+    extras.push(resumeBtn);
   }
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
   row.append(name, ...extras, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
@@ -3404,6 +3420,7 @@ const showArchived = guard(async (p) => {
 
 function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
   return [
+    ...(canResumeSession(flags) ? [["Resume", () => resumeById(id)]] : []),
     ["Rename", () => renameSession(id, title)],
     ...(flags.archived ? [] : [["New child session", () => startChildSession(id, title, flags)]]),
     ...(flags.parent_id ? [["Detach from parent", () => detachSession(id)]] : []),
@@ -5513,6 +5530,14 @@ const resumeSession = guard(async () => {
   view.turnStart = Date.now();
   if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
   input.focus();
+});
+
+const resumeById = guard(async (id) => {
+  if (!id) return;
+  if (id === view.session) { await resumeSession(); return; }
+  await api(`/api/sessions/${id}/message`, { text: RESUME_TEXT });
+  toast("Resumed session");
+  await loadOverview();
 });
 
 // "Try again": the conversation back to before the person's message *n*, and *text* sent in its place with the
