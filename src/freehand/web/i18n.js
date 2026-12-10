@@ -134,6 +134,7 @@
     "Check": "检查",
     "None yet.": "暂无。",
     "File path copied": "已复制文件路径",
+    "Session ID copied": "已复制会话 ID",
     "This document type has no inline preview. Download it or open it with an app instead.":
       "暂不支持预览此类文件，可以下载或使用默认应用打开。",
     "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
@@ -155,6 +156,7 @@
     "Look inside the model's context": "查看模型上下文",
     "Copy the last reply": "复制最后一条回复",
     "Copy working directory": "复制工作目录",
+    "Copy session ID": "复制会话 ID",
     "Copied": "已复制",
     "Copy reply": "复制回复",
     "Show it whole": "完整显示", "Image preview": "图片预览", "Preview image": "预览图片",

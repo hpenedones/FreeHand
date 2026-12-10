@@ -3213,6 +3213,7 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
     [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
+      ["Copy session ID", () => copy(id, "session ID copied")],
       ["Export as a web page", () => { void exportSession(id); }],
       ["Export as Markdown", () => { void exportSession(id, "md"); }],
     ])],
