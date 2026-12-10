@@ -733,8 +733,12 @@ function followScroll() {
 
 function add(node, where) {
   if (!node.dataset.seq) node.dataset.seq = String(view.seq = (view.seq || 0) + 1);   // the order things came in
-  const stick = nearBottom();
   const parent = where || log;
+  if (view.replaying) {
+    parent.appendChild(node);
+    return node;
+  }
+  const stick = nearBottom();
   // while the model works its line stays last, at the foot of the turn: what comes in goes in above it
   const line = parent === log ? view.working || (log.lastElementChild?.matches(".turn.live") ? log.lastElementChild
     : null) : null;
@@ -1103,7 +1107,7 @@ function settle(change) {
 
 // *end*: when the turn's last event happened.
 function foldTurn(end = view.clock) {
-  const stick = nearBottom();
+  const stick = view.replaying ? false : nearBottom();
   const anchor = view.replaying ? null : log.lastElementChild;
   const top = anchor ? anchor.getBoundingClientRect().top : 0;
   const finished = end;
@@ -1130,8 +1134,10 @@ function foldTurn(end = view.clock) {
       answer.querySelector(":scope > .foot").before(changed);
     }
   }
-  if (stick) toBottom();                              // else what the person is reading stays where it is
-  else if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
+  if (!view.replaying) {
+    if (stick) toBottom();                            // else what the person is reading stays where it is
+    else if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
+  }
 }
 
 function setWorking(on) {
@@ -1586,7 +1592,12 @@ function bindReplyImages(node) {
 }
 
 function fillSay(node, text) {
-  renderMarkdown(node, text);
+  if (view.replaying && !node.childNodes.length) {
+    node.innerHTML = markdown(text);
+    bindReplyImages(node);
+  } else {
+    renderMarkdown(node, text);
+  }
   node.dataset.raw = text;
   node.querySelector(":scope > .copy-all")?.remove();
   const button = el("button", "copy-all act");
@@ -1727,7 +1738,7 @@ function showEvent(ev) {
       if (view.state && !view.state.title && !$("title").isContentEditable) {
         $("title").textContent = clipTitle(ev.text);
       }
-      toBottom();
+      if (!view.replaying) toBottom();
       break;
     case "returned": {
       if (view.replaying) break;
@@ -1776,7 +1787,7 @@ function showEvent(ev) {
         : "Not shared with the model"));
       view.group.classList.add("mine");               // the person's own command: no summary line over it
       endGroup();
-      toBottom();
+      if (!view.replaying) toBottom();
       break;
     }
     case "model_call":
@@ -2048,7 +2059,16 @@ function withLinks(node, text) {
   return node;
 }
 
-function drawHistory(history, busy = false) {
+const HISTORY_WINDOW = 160;
+
+function historyCut(events, keep) {
+  if (events.length <= keep) return 0;
+  let cut = events.length - keep;
+  while (cut < events.length - 1 && events[cut].type !== "user") cut++;
+  return cut < events.length - 1 ? cut : events.length - keep;
+}
+
+function drawHistory(history, busy = false, limit = HISTORY_WINDOW) {
   clearTimeout(view.retryTimer);
   view.retry = null;
   view.callNodes = new Set();
@@ -2066,8 +2086,25 @@ function drawHistory(history, busy = false) {
   if (!history.length) { log.append(welcome()); toBottom(); return; }
   const last = history[history.length - 1];
   const running = busy && last.type === "tool" && !last.done;     // opened mid-turn: this command is still going
+  const replay = running ? history.slice(0, -1) : history;
+  const cut = limit > 0 ? historyCut(replay, limit) : 0;
+  for (let i = 0; i < cut; i++) {
+    const ev = replay[i];
+    if (ev.type === "user" && typeof ev.text === "string") view.sent.push(ev.text);
+  }
   view.replaying = true;
-  for (const ev of running ? history.slice(0, -1) : history) show(ev);
+  if (cut > 0) {
+    const more = el("button", "btn history-more", `Show earlier messages (${cut} more)`);
+    more.type = "button";
+    more.addEventListener("click", () => {
+      const prevHeight = log.scrollHeight, prevTop = log.scrollTop;
+      const nextLimit = cut <= 250 ? 0 : limit + 250;
+      drawHistory(history, busy, nextLimit);
+      log.scrollTop = prevTop + (log.scrollHeight - prevHeight);
+    });
+    log.append(more);
+  }
+  for (let i = cut; i < replay.length; i++) show(replay[i]);
   closeBlocks();
   if (running) view.tool = addTool(last.name, last.args);
   if (!busy) { endGroup(); foldTurn(); }

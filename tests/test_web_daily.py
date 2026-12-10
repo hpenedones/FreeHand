@@ -416,3 +416,20 @@ def test_right_click_quote_in_prompt_and_clean_response_selection(daily):
     daily.eval("document.querySelector('.pop.quote-menu button').click()")
     assert daily.eval("input.value") == "Unsent daily draft\n\n> First line\n\n"
     assert daily.eval("document.activeElement === input")
+
+
+def test_large_history_is_windowed_and_expands_on_click(daily):
+    daily.eval("""(() => {
+        const events = [];
+        for (let i = 0; i < 120; i++) {
+            events.push({type: 'user', text: 'Prompt ' + i, n: i, at: 1000 + i});
+            events.push({type: 'assistant', text: 'Reply ' + i, at: 1000 + i});
+        }
+        drawHistory(events, false);
+    })()""")
+    assert daily.eval("Boolean(log.querySelector('.history-more'))")
+    assert daily.eval("log.querySelectorAll('.you').length") < 120
+    assert daily.eval("view.sent.length") == 120
+    daily.eval("log.querySelector('.history-more').click()")
+    assert daily.eval("!log.querySelector('.history-more')")
+    assert daily.eval("log.querySelectorAll('.you').length") == 120

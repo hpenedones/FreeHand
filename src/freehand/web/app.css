@@ -1880,3 +1880,5 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 
 /* Keep response UI chrome out of drag-selections so copying text from replies stays clean. */
 .code-bar, .file-more, .say .copy-all, .say .foot, .you .acts { user-select: none; }
+
+.history-more { display: block; margin: 0 auto 14px; font-size: 12px; color: var(--muted); }
