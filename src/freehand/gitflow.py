@@ -228,3 +228,115 @@ def merge_back(worktree: Path) -> dict[str, Any]:
         raise WorkbenchError(f"The merge into {target} conflicts, so it was undone; nothing changed in {main}. "
                              f"Merge in a terminal to resolve it.\n\n{exc}", 409) from None
     return {"output": out, "into": target, "main": str(main), "branch": branch}
+
+
+def branch_context(cwd: Path) -> tuple[str, str]:
+    """Current branch name and default base branch for *cwd*, or ('', '') outside a Git repository."""
+    try:
+        root = git_root(cwd)
+    except WorkbenchError:
+        return "", ""
+    branch = _try(root, "branch", "--show-current")
+    remotes = _try(root, "remote").splitlines()
+    upstream = _try(root, "rev-parse", "--abbrev-ref", "@{upstream}")
+    remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
+                                                           (remotes[0] if remotes else ""))
+    base = default_branch(root, remote)
+    return branch, base
+
+
+def _pick_merge_base(root: Path, branch: str, remote: str, base: str) -> tuple[str, str]:
+    """Return (merge_base_sha, display_base_name) against the closest ancestor of *base*."""
+    candidates: list[tuple[str, str]] = []
+    if base:
+        if branch != base and _try(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}^{{commit}}"):
+            candidates.append((f"refs/heads/{base}", base))
+        if remote and _try(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{base}^{{commit}}"):
+            candidates.append((f"refs/remotes/{remote}/{base}", f"{remote}/{base}" if branch == base else base))
+    best_mb, best_label, best_ts = "", "", -1
+    for ref, label in candidates:
+        mb = _try(root, "merge-base", "HEAD", ref)
+        if not mb:
+            continue
+        ts_str = _try(root, "show", "-s", "--format=%ct", mb)
+        ts = int(ts_str) if ts_str.isdigit() else 0
+        if ts > best_ts:
+            best_mb, best_label, best_ts = mb, label, ts
+    if best_mb:
+        return best_mb, best_label
+    head = _try(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    return head, "HEAD"
+
+
+def _untracked_diff(root: Path, rel: str, max_bytes: int = 200_000) -> tuple[dict[str, Any], str]:
+    """Format an untracked file as a unified diff entry matching snapshots.diff()."""
+    path = root / rel
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return {"path": rel, "status": "A", "binary": True, "added": 0, "deleted": 0}, ""
+    if b"\x00" in raw[:8192] or len(raw) > max_bytes:
+        patch = f"diff --git a/{rel} b/{rel}\nnew file mode 100644\nBinary files /dev/null and b/{rel} differ\n"
+        return {"path": rel, "status": "A", "binary": True, "added": 0, "deleted": 0}, patch
+    text = raw.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    if not lines:
+        patch = f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n"
+        return {"path": rel, "status": "A", "binary": False, "added": 0, "deleted": 0}, patch
+    body = "".join(f"+{line}\n" for line in lines)
+    if not text.endswith("\n"):
+        body += "\\ No newline at end of file\n"
+    patch = (f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n"
+             f"--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1,{len(lines)} @@\n{body}")
+    return {"path": rel, "status": "A", "binary": False, "added": len(lines), "deleted": 0}, patch
+
+
+def branch_diff(cwd: Path, max_chars: int = 400_000) -> dict[str, Any]:
+    """All changes on the current branch against its base branch (commits + staged + unstaged + untracked)."""
+    try:
+        root = git_root(cwd)
+    except WorkbenchError:
+        return {"scope": "branch", "off": "This folder is not a Git repository.", "files": [], "patch": "", "label": ""}
+    branch = _try(root, "branch", "--show-current")
+    remotes = _try(root, "remote").splitlines()
+    upstream = _try(root, "rev-parse", "--abbrev-ref", "@{upstream}")
+    remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
+                                                           (remotes[0] if remotes else ""))
+    base = default_branch(root, remote)
+    mb, base_label = _pick_merge_base(root, branch, remote, base)
+    if not mb:
+        return {"scope": "branch", "branch": branch, "base": base_label or base, "branch_base": base,
+                "commits": 0, "files": [], "patch": "", "cut": False, "label": ""}
+    commits_str = _try(root, "rev-list", "--count", f"{mb}..HEAD")
+    commits = int(commits_str) if commits_str.isdigit() else 0
+    ns_raw = git(root, "diff", "--name-status", "--no-renames", "-z", mb).split("\0")
+    status_map: dict[str, str] = {}
+    i = 0
+    while i + 1 < len(ns_raw):
+        if ns_raw[i]:
+            status_map[ns_raw[i + 1]] = ns_raw[i][:1]
+        i += 2
+    files: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in git(root, "diff", "--numstat", "--no-renames", "-z", mb).split("\0"):
+        added, _, rest = row.partition("\t")
+        deleted, _, rel = rest.partition("\t")
+        if rel:
+            seen.add(rel)
+            files.append({"path": rel, "status": status_map.get(rel, "M"), "binary": added == "-",
+                          "added": int(added) if added.isdigit() else 0,
+                          "deleted": int(deleted) if deleted.isdigit() else 0})
+    patches = [git(root, "diff", "--no-renames", "--no-color", "--no-ext-diff", "--unified=3", mb)]
+    untracked = [u for u in git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if u]
+    for rel in untracked:
+        if rel in seen:
+            continue
+        entry, u_patch = _untracked_diff(root, rel)
+        files.append(entry)
+        if u_patch:
+            patches.append(u_patch)
+    patch = "".join(patches)
+    cut = len(patch) > max_chars
+    label = f"{branch} vs {base_label}" if branch else f"vs {base_label}"
+    return {"scope": "branch", "branch": branch, "base": base_label, "branch_base": base or base_label,
+            "commits": commits, "files": files, "patch": patch[:max_chars], "cut": cut, "label": label}

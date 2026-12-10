@@ -372,3 +372,41 @@ def test_a_turn_says_what_it_is_doing():
     now = doing({"type": "model_call"}, doing({"type": "tool_end"}, now))
     assert now == {"kind": "thinking", "label": "Build the site"}
     assert doing({"type": "turn_end"}, now) is None
+
+
+def test_changes_panel_defaults_to_branch_diff_on_feature_branch_and_switches_to_turn(chrome_page, client):
+    import os
+    import subprocess
+
+    sid = create(client, True)
+    c = client.hub.controller(sid)
+    root = c.cwd
+    env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@e.st",
+           "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@e.st"}
+    run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, env=env, capture_output=True)
+    run("init", "-b", "main")
+    (root / "app.py").write_text("x = 1\n")
+    run("add", "app.py")
+    run("commit", "-m", "init")
+    run("checkout", "-b", "feat/diff-view")
+    (root / "app.py").write_text("x = 2\n")
+    run("add", "app.py")
+    run("commit", "-m", "update x")
+    c.snaps.checkpoint("last turn")
+    (root / "notes.txt").write_text("wip\n")
+
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("void showChanges()")
+    page.wait_for("document.querySelector('.changes-scope .btn.on')?.dataset.scope === 'branch'")
+    # Branch vs main shows both the committed app.py change and the uncommitted notes.txt
+    files = page.eval("[...document.querySelectorAll('#drawer-body .d-file')].map(n => n.dataset.path)")
+    assert set(files) == {"app.py", "notes.txt"}
+    assert page.eval("!document.querySelector('.undo-these')")
+    # Switching to Last turn shows only notes.txt and restores Undo these
+    page.eval("document.querySelector('.changes-scope [data-scope=turn]').click()")
+    page.wait_for("document.querySelector('.changes-scope .btn.on')?.dataset.scope === 'turn'")
+    turn_files = page.eval("[...document.querySelectorAll('#drawer-body .d-file')].map(n => n.dataset.path)")
+    assert turn_files == ["notes.txt"]
+    assert page.eval("Boolean(document.querySelector('.undo-these'))")
+    assert not page.exceptions

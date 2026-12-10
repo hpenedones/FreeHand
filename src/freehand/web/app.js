@@ -5062,6 +5062,7 @@ function closeDrawer() {
   drawerRequest++;
   view.drawer = null;
   view.drawerCommit = null;
+  changesScope = "";
   $("drawer").hidden = true;
   $("app").classList.remove("drawer", "nav");
   window.freehandPanels?.drawTabs(null);
@@ -5096,12 +5097,14 @@ let changedTimer = 0;
 const refreshChangedSoon = () => { clearTimeout(changedTimer); changedTimer = setTimeout(refreshChanged, 700); };
 
 const diffPreferences = { split: recall("freehand.diffSplit", false), wrap: recall("freehand.diffWrap", false) };
-let diffKey = "", diffData = null;
-const showChanges = guard(async (commit, to, background = false) => {
+let diffKey = "", diffData = null, changesScope = "";
+const showChanges = guard(async (commit, to, background = false, scope = null) => {
   if (!view.session) { toast("no session yet"); return; }
   const load = sessionLoad;
-  const query = commit ? `?commit=${encodeURIComponent(commit)}${to ? `&to=${encodeURIComponent(to)}` : ""}` : "";
-  const key = `${view.session}:${commit || ""}:${to || ""}`;
+  const wanted = commit ? "" : (scope || changesScope || "");
+  const query = commit ? `?commit=${encodeURIComponent(commit)}${to ? `&to=${encodeURIComponent(to)}` : ""}`
+    : wanted === "branch" ? "?scope=branch" : "";
+  const key = `${view.session}:${commit || ""}:${to || ""}:${wanted}`;
   const same = view.drawer === "changes" && diffKey === key;
   if (!background && !same) {
     view.drawerCommit = commit || null;
@@ -5109,19 +5112,25 @@ const showChanges = guard(async (commit, to, background = false) => {
   }
   const request = ++drawerRequest;
   let data;
-  try { data = await api(at("changes") + query); }
-  catch (error) {
+  try {
+    data = await api(at("changes") + query);
+    // On a feature/worktree branch, default to all changes against the base branch unless the person picked Last turn.
+    if (!commit && !wanted && data.branch && data.branch_base && data.branch !== data.branch_base) {
+      data = await api(at("changes") + "?scope=branch");
+    }
+  } catch (error) {
     if (load !== sessionLoad || request !== drawerRequest || view.drawer !== "changes") return;
     if (!background) {
       const retry = el("button", "btn", "Try again");
-      retry.addEventListener("click", () => showChanges(commit, to));
+      retry.addEventListener("click", () => showChanges(commit, to, false, scope));
       $("drawer-body").replaceChildren(el("p", "lede", error.message), retry);
     }
     return;
   }
   if (load !== sessionLoad || request !== drawerRequest || view.drawer !== "changes") return;
-  diffData = { data, commit, to, key };
-  drawChanges(same);
+  const finalKey = `${view.session}:${commit || ""}:${to || ""}:${data.scope || "turn"}`;
+  diffData = { data, commit, to, key: finalKey };
+  drawChanges(same || (view.drawer === "changes" && diffKey === finalKey));
 });
 async function revertFiles(paths) {
   const sure = await confirmDialog(`Revert ${paths.length === 1 ? paths[0] : plural(paths.length, "file")}?`,
@@ -5143,16 +5152,37 @@ function drawChanges(preserve = true) {
   const top = pane.getBoundingClientRect().top;
   const old = preserve && [...pane.querySelectorAll(".d-file")].find((n) => n.getBoundingClientRect().bottom > top);
   const anchor = old ? { path: old.dataset.path, y: old.getBoundingClientRect().top } : null;
+  const isBranch = !commit && data.scope === "branch";
+  const baseName = data.base || data.branch_base || "";
   const body = [];
+  if (!commit && baseName) {
+    const bar = el("div", "changes-scope-bar");
+    const tabs = el("div", "wb-tabs changes-scope");
+    for (const [id, label] of [["branch", `Branch vs ${baseName}`], ["turn", "Last turn"]]) {
+      const b = el("button", "btn" + ((isBranch ? id === "branch" : id === "turn") ? " on" : ""), label);
+      b.type = "button";
+      b.dataset.scope = id;
+      b.addEventListener("click", () => {
+        if ((isBranch && id === "branch") || (!isBranch && id === "turn")) return;
+        changesScope = id;
+        showChanges(null, null, false, id);
+      });
+      tabs.append(b);
+    }
+    bar.append(tabs);
+    body.push(bar);
+  }
   if (data.off) body.push(panelEmpty("pencil", "Changes are not tracked here", data.off));
   else if (!data.files.length) body.push(panelEmpty("pencil", commit ? "Nothing changed" : "No changes yet",
-    "No file has changed" + (commit ? " in that turn." : ` ${since(data.label)}. What the model edits shows up `
-      + "here, to review before you keep it.")));
+    isBranch ? `No file has changed on ${data.branch || "this branch"} compared with ${baseName || "HEAD"}.`
+      : "No file has changed" + (commit ? " in that turn." : ` ${since(data.label)}. What the model edits shows up `
+        + "here, to review before you keep it.")));
   else {
     const added = data.files.reduce((n, f) => n + f.added, 0), deleted = data.files.reduce((n, f) => n + f.deleted, 0);
     const lede = el("p", "lede", `${plural(data.files.length, "file")} · `);
+    const branchTail = data.commits ? ` · ${plural(data.commits, "commit")} vs ${baseName}` : ` vs ${baseName}`;
     lede.append(el("span", "plus", `+${added}`), " ", el("span", "minus", `−${deleted}`),
-                commit ? " in that turn" : ` ${since(data.label)}`);
+                commit ? " in that turn" : isBranch ? branchTail : ` ${since(data.label)}`);
     const list = el("div", "d-list");
     const diff = el("div", "diff" + (diffPreferences.wrap ? " wrap" : ""));
     diff.innerHTML = diffHtml(data.patch, diffPreferences.split);
@@ -5166,7 +5196,7 @@ function drawChanges(preserve = true) {
         tools.append(comment);
       }
       // one file back as it was before your message; the others stay (undo puts back all of them)
-      if (!commit && !(view.state && atWork(view.state))) {
+      if (!commit && !isBranch && !(view.state && atWork(view.state))) {
         const back = el("button", "quiet danger", "Revert this file…");
         back.addEventListener("click", () => guard(revertFiles)([n.dataset.path]));
         tools.append(back);
@@ -5196,7 +5226,7 @@ function drawChanges(preserve = true) {
     // what changed, in one line, with the way to take all of it back beside it
     const summary = el("div", "d-summary");
     summary.append(lede);
-    if (!commit && !(view.state && atWork(view.state))) {
+    if (!commit && !isBranch && !(view.state && atWork(view.state))) {
       const button = el("button", "btn undo-these", "Undo these");
       button.type = "button";
       button.title = `Put every file back as it was ${since(data.label)}`;
@@ -5223,7 +5253,9 @@ function drawChanges(preserve = true) {
     });
     if (data.files.length) tools.push(button);
   }
-  openDrawer("changes", commit ? "What that turn changed" : cap(`changes ${since(data.label)}`), tools, body);
+  const drawerTitle = commit ? "What that turn changed"
+    : isBranch ? `Changes vs ${baseName || "main"}` : cap(`changes ${since(data.label)}`);
+  openDrawer("changes", drawerTitle, tools, body);
   view.drawerCommit = commit || null;
   diffKey = key;
   pane.scrollTop = scroll;

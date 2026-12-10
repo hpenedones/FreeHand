@@ -1057,11 +1057,14 @@ class Handler(BaseHTTPRequestHandler):
                 })
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "changes":
             c = hub.controller(parts[2])
-            sha = re.compile(r"[0-9a-f]{7,64}")
-            for name in ("commit", "to"):
-                if query.get(name) and not sha.fullmatch(query[name]):
-                    raise ApiError(400, "That is not a checkpoint.")
-            self.json(c.changes(query.get("commit"), query.get("to")))
+            if query.get("scope") == "branch" and not query.get("commit"):
+                self.json(c.branch_changes())
+            else:
+                sha = re.compile(r"[0-9a-f]{7,64}")
+                for name in ("commit", "to"):
+                    if query.get(name) and not sha.fullmatch(query[name]):
+                        raise ApiError(400, "That is not a checkpoint.")
+                self.json(c.changes(query.get("commit"), query.get("to")))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "rewind-preview":
             c = hub.controller(parts[2])
             preview = c.rewind_preview(int(query.get("n", -1)))

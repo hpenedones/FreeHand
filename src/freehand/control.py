@@ -838,20 +838,28 @@ class Controller:
         self.emit(event)
         return event
 
+    def branch_changes(self) -> dict[str, Any]:
+        """All changes on the current Git branch against its base branch (commits + working tree)."""
+        from freehand import gitflow
+        return gitflow.branch_diff(self.cwd)
+
     def changes(self, commit: str | None = None, to: str | None = None) -> dict[str, Any]:
         """A diff of the working directory: between two checkpoints of a turn, or (with neither) since the person's
         last message, which is what undo() would put back."""
+        from freehand import gitflow
+        branch, base = gitflow.branch_context(self.cwd) if commit is None else ("", "")
+        meta = {"scope": "turn", "branch": branch, "branch_base": base} if commit is None else {}
         self._wait_snapshot()
         if self.snaps.disabled:
-            return {"off": self.snaps.disabled, "files": [], "patch": "", "label": ""}
+            return {**meta, "off": self.snaps.disabled, "files": [], "patch": "", "label": ""}
         label = ""
         if commit is None:
             entries = self.snaps.entries()
             if not entries:
-                return {"files": [], "patch": "", "label": ""}
+                return {**meta, "files": [], "patch": "", "label": ""}
             commit, label = entries[-1]["commit"], entries[-1]["label"]
         try:
-            return {**self.snaps.diff(commit, to), "label": label}
+            return {**meta, **self.snaps.diff(commit, to), "label": label}
         except SnapshotError as exc:
             raise ControlError("The saved checkpoint for these changes could not be read, so they cannot be shown "
                                "here. The Git panel still shows the folder's uncommitted changes.",

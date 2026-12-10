@@ -1830,3 +1830,9 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
     width: 0; flex: 1; min-width: 0;
   }
 }
+
+.changes-scope-bar { display: flex; align-items: center; margin-bottom: 10px; }
+.changes-scope { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--fill); gap: 2px; }
+.changes-scope .btn { height: 24px; padding: 0 11px; border-radius: 999px; font-size: 12px; border: 0;
+  background: transparent; color: var(--muted); }
+.changes-scope .btn.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }

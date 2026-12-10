@@ -217,3 +217,43 @@ def test_an_unreadable_checkpoint_is_explained_not_dumped(client, monkeypatch):
     status, data = client.request(f"/api/sessions/{sid}/changes")
     assert status == 409 and "ControlError" not in data["error"] and "Git panel" in data["error"]
     assert "bad object" in data["detail"]
+
+
+def test_branch_changes_include_committed_uncommitted_and_untracked_against_main(client):
+    import subprocess
+    from freehand import gitflow
+
+    sid = create(client)
+    c = client.hub.controller(sid)
+    root = c.cwd
+    env = {**__import__("os").environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@e.st",
+           "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@e.st"}
+    run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, env=env, capture_output=True)
+    run("init", "-b", "main")
+    (root / "base.txt").write_text("one\n")
+    (root / "wip.txt").write_text("start\n")
+    run("add", "base.txt", "wip.txt")
+    run("commit", "-m", "initial")
+    run("checkout", "-b", "feat/demo")
+    # Committed change on the branch
+    (root / "base.txt").write_text("one\ntwo\n")
+    run("add", "base.txt")
+    run("commit", "-m", "branch edit")
+    # Uncommitted edit + untracked file
+    (root / "wip.txt").write_text("start\nmore\n")
+    (root / "fresh.txt").write_text("brand new\n")
+
+    diff = gitflow.branch_diff(root)
+    assert diff["scope"] == "branch"
+    assert diff["branch"] == "feat/demo"
+    assert diff["base"] == "main"
+    assert diff["commits"] == 1
+    by_path = {f["path"]: f for f in diff["files"]}
+    assert set(by_path) == {"base.txt", "wip.txt", "fresh.txt"}
+    assert by_path["fresh.txt"]["status"] == "A" and by_path["fresh.txt"]["added"] == 1
+    assert "brand new" in diff["patch"] and "+two" in diff["patch"] and "+more" in diff["patch"]
+
+    status, api_diff = client.request(f"/api/sessions/{sid}/changes?scope=branch")
+    assert status == 200 and {f["path"] for f in api_diff["files"]} == {"base.txt", "wip.txt", "fresh.txt"}
+    status, turn_diff = client.request(f"/api/sessions/{sid}/changes")
+    assert status == 200 and turn_diff["branch"] == "feat/demo" and turn_diff["branch_base"] == "main"
