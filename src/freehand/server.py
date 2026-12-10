@@ -364,10 +364,11 @@ class Hub:
         c = self.controllers.get(s["id"])
         folder = session.project_path(s)
         return {"id": s["id"], "title": s.get("title") or "", "updated": s["updated"], "asked": s["asked"],
-                "project": Path(folder).name if folder else "No project",
+                "project": Path(folder).name if folder else "No project", "project_path": folder,
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
-                "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
+                "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived")),
+                "parent_id": s.get("parent_id") or None}
 
     def flag(self, sid: str, name: str, on: bool) -> None:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in
@@ -383,6 +384,34 @@ class Hub:
             data.pop("pinned", None)                         # an archived session is out of the list, pins too
         session._atomic_write_json(path, data)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
+
+    def validate_parent(self, parent_id: Any, *, child_id: str | None = None) -> str | None:
+        if parent_id is None or parent_id == "":
+            return None
+        if not isinstance(parent_id, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", parent_id):
+            raise ApiError(400, "Parent session not found.")
+        root = session.sessions_dir()
+        if not (root / parent_id / "session.json").exists():
+            raise ApiError(400, "Parent session not found.")
+        if child_id:
+            if parent_id == child_id:
+                raise ApiError(400, "A session cannot be its own parent.")
+            cur: str | None = parent_id
+            seen: set[str] = {child_id}
+            while cur:
+                if cur in seen:
+                    raise ApiError(400, "A session cannot be nested under its own descendant.")
+                seen.add(cur)
+                cur = session.info(root / cur).get("parent_id") or None
+        return parent_id
+
+    def set_parent(self, sid: str, parent_id: Any) -> dict[str, Any]:
+        c = self.controller(sid)
+        parent = self.validate_parent(parent_id, child_id=sid)
+        session.set_parent(c.dir, parent)
+        state = c.state()
+        c.emit({"type": "flags", "state": state})
+        return state
 
     def search(self, q: str, limit: int = 40) -> list[dict[str, Any]]:
         """The sessions whose name, project or conversation (the person's messages and the replies) has *q* in it,
@@ -748,7 +777,7 @@ class Hub:
             found.append((str(name), path.read_bytes()))
         return found
 
-    def create(self, cwd: Path | None, worktree: Any = None) -> Controller:
+    def create(self, cwd: Path | None, worktree: Any = None, parent_id: str | None = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust"). With the worktree_default setting, a session in a Git project gets a worktree of its own
@@ -758,6 +787,7 @@ class Hub:
         if cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
+        parent = self.validate_parent(parent_id)
         if (worktree is None and cwd is not None and session.load_settings().get("worktree_default") is True
                 and session.git_root(cwd) is not None):
             worktree = {"branch": f"freehand/{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"}
@@ -768,9 +798,9 @@ class Hub:
             base = str(worktree.get("base") or "")
             target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
             d = session.create(target, interactive=True, worktree={"project": cwd, "branch": worktree["branch"],
-                                                                   "base": base}, web=True)
+                                                                   "base": base}, web=True, parent_id=parent)
         else:
-            d = session.create(cwd, interactive=True, web=True)
+            d = session.create(cwd, interactive=True, web=True, parent_id=parent)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
@@ -1156,7 +1186,8 @@ class Handler(BaseHTTPRequestHandler):
             session.set_trust(hub.folder(data.get("cwd")), bool(data.get("trusted")))
             return {"ok": True}
         if parts == ["api", "sessions"]:
-            return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
+            return {"id": hub.create(hub.location(data), data.get("worktree"),
+                                     parent_id=data.get("parent_id")).dir.name}
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "settings"]:
@@ -1259,6 +1290,8 @@ class Handler(BaseHTTPRequestHandler):
                 # the message's images, for the input (or to send again): they stay in the session's folder
                 pictures = asked[0].get("pictures", []) if asked and done["conversation"] else []
                 return {**done, "pictures": pictures, "state": c.state(), "history": history(c.dir)}
+            if action == "parent":
+                return {"state": hub.set_parent(parts[2], data.get("parent_id"))}
             if action == "flag":
                 name = str(data.get("name"))
                 if name not in ("pinned", "archived"):
