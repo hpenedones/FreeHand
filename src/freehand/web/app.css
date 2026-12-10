@@ -1877,3 +1877,6 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .pr-pop-badge.merged { color: var(--violet); background: color-mix(in srgb, var(--violet) 16%, transparent); }
 .pr-pop-badge.draft { color: var(--muted); background: color-mix(in srgb, var(--muted) 16%, transparent); }
 .pr-pop-badge.closed { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
+
+/* Keep response UI chrome out of drag-selections so copying text from replies stays clean. */
+.code-bar, .file-more, .say .copy-all, .say .foot, .you .acts { user-select: none; }

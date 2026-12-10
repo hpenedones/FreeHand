@@ -388,3 +388,31 @@ def test_daily_round_trip_preserves_each_draft_and_attachment(client, chrome_pag
     assert not page.exceptions
     for sid in (first, second):
         assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+
+
+
+def test_right_click_quote_in_prompt_and_clean_response_selection(daily):
+    import json
+    sample = "First line\n\n```python\nx = 1\n```\n\nSecond line"
+    daily.eval(f"show({{type:'assistant', text:{json.dumps(sample)}, n:0}});")
+    daily.wait_for("Boolean(log.querySelector('.say .code-bar'))")
+    assert daily.eval("getComputedStyle(log.querySelector('.say .code-bar')).userSelect") == "none"
+    # Select "First line" inside .say and right-click it
+    daily.eval("""(() => {
+        const p = log.querySelector('.say p');
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const box = p.getBoundingClientRect();
+        p.dispatchEvent(new MouseEvent('contextmenu', {
+            bubbles: true, cancelable: true, clientX: box.left + 10, clientY: box.top + 5,
+        }));
+    })()""")
+    daily.wait_for("Boolean(document.querySelector('.pop.quote-menu'))")
+    items = daily.eval("[...document.querySelectorAll('.pop.quote-menu button')].map(b => b.textContent)")
+    assert items == ["Quote in prompt", "Copy"]
+    daily.eval("document.querySelector('.pop.quote-menu button').click()")
+    assert daily.eval("input.value") == "Unsent daily draft\n\n> First line\n\n"
+    assert daily.eval("document.activeElement === input")

@@ -817,7 +817,7 @@ function paceFrame(now) {
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
-    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) { more ||= behind > 0 || p.closed; continue; }
+    if (hasSelectionIn(p.node)) { more ||= behind > 0 || p.closed; continue; }
     if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
       p.budget += Math.min(PACE.max, Math.max(PACE.min, behind / PACE.catchup)) * dt / 1000;
@@ -1325,7 +1325,34 @@ async function fileMenu(anchor, sid, path, extra = []) {
   } catch (err) { toast(err.message); }
 }
 
+function quoteInPrompt(text) {
+  const clean = String(text || "").replace(/\r\n/g, "\n").trim();
+  if (!clean) return;
+  const quoted = clean.split("\n").map((line) => (line ? `> ${line}` : ">")).join("\n") + "\n\n";
+  const cur = input.value;
+  const sep = cur && !cur.endsWith("\n") ? "\n\n" : cur && !cur.endsWith("\n\n") ? "\n" : "";
+  setInput(cur + sep + quoted);
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function selectionMenu(x, y, text) {
+  const anchor = {
+    getBoundingClientRect: () => ({ left: x, right: x + 1, top: y, bottom: y + 1, width: 1, height: 1 }),
+    setAttribute() {}, removeAttribute() {}, dataset: {}, classList: { add() {}, remove() {} },
+    isConnected: false, focus() {},
+  };
+  const pop = popMenu(anchor, [
+    ["Quote in prompt", () => quoteInPrompt(text)],
+    ["Copy", () => copy(text, "copied")],
+  ], "quote-menu");
+  if (pop) {
+    pop.style.left = `${Math.min(Math.max(x, 8), innerWidth - pop.offsetWidth - 8)}px`;
+  }
+}
+
 function fileClick(event) {
+  if (event.type === "contextmenu" && getSelection()?.toString().trim()) return;
   const target = event.target.closest("[data-file], img.md-img[data-path]");
   if (!target) return;
   event.preventDefault();
@@ -2054,9 +2081,15 @@ function drawHistory(history, busy = false) {
 }
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
+function hasSelectionIn(node) {
+  const s = getSelection();
+  if (!s || s.isCollapsed) return false;
+  if (typeof s.containsNode === "function") return s.containsNode(node, true);
+  return node.contains(s.anchorNode) || node.contains(s.focusNode);
+}
+
 function renderMarkdown(node, text) {
-  const selected = getSelection();
-  if (!selected.isCollapsed && node.contains(selected.anchorNode)) {
+  if (hasSelectionIn(node)) {
     clearTimeout(node._renderTimer);
     node._renderTimer = setTimeout(() => { if (node.isConnected) renderMarkdown(node, text); }, 200);
     return;
@@ -6483,6 +6516,12 @@ find.addEventListener("blur", () => { if (!find.value) search(false); });
 for (const node of [log, $("drawer-body")]) {
   node.addEventListener("click", fileClick);
   node.addEventListener("contextmenu", fileClick);
+  if (node === log) node.addEventListener("contextmenu", (event) => {
+    const text = getSelection()?.toString().trim();
+    if (!text || !hasSelectionIn(log)) return;
+    event.preventDefault();
+    selectionMenu(event.clientX, event.clientY, text);
+  });
 }
 log.addEventListener("scroll", followScroll);
 initPanelResize();
