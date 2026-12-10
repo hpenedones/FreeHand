@@ -163,11 +163,29 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
         yield pending
 
 
+OUTPUT_READ_MAX = 1_000_000     # bytes of an output file read back; every reader shows less than this anyway
+
+
+def read_output(path: Path, limit: int = OUTPUT_READ_MAX) -> str:
+    """An output file, or its head and tail when it is larger than *limit*: a command can write gigabytes (a grep
+    of the folder its own output goes to), and a session must still open."""
+    with path.open("rb") as f:
+        size = f.seek(0, 2)
+        f.seek(0)
+        if size <= limit:
+            return f.read().decode("utf-8", errors="replace")
+        head = f.read(limit // 2)
+        f.seek(size - limit // 2)
+        tail = f.read()
+    return (head.decode("utf-8", errors="replace") + f"\n… {size - limit:,} bytes not shown …\n"
+            + tail.decode("utf-8", errors="replace"))
+
+
 def bash_output(entry: dict[str, Any]) -> str:
-    """The command's full output from its output file, without the "$ command" line the file starts with."""
+    """The command's output from its output file, without the "$ command" line the file starts with."""
     result = entry.get("result") or {}
     try:
-        text = Path(str(result.get("output"))).read_text(encoding="utf-8", errors="replace")
+        text = read_output(Path(str(result.get("output"))))
     except (OSError, ValueError):
         return ""
     command = entry["args"].get("command")

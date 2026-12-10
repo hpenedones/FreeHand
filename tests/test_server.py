@@ -1010,6 +1010,26 @@ def test_a_stopped_turn_read_back_ends_when_it_was_stopped(tmp_path):
     assert events[-2]["status"] == "stopped"             # stopped by the person, not "no result"
 
 
+def test_a_huge_command_output_is_read_back_by_its_head_and_tail(tmp_path):
+    # A grep of ~/.freehand once matched its own output file until it held 103 GB; reading it whole to open the
+    # session hung the server, which then died, and the session could not be opened again.
+    from freehand import control, export
+    (tmp_path / "log").mkdir()
+    out = tmp_path / "log" / "t001_c1.txt"
+    with out.open("wb") as f:
+        f.write(b"$ grep -r x .\nFIRST LINE\n")
+        f.truncate(50 * export.OUTPUT_READ_MAX)          # sparse: large without using the disk
+        f.seek(0, 2)
+        f.write(b"LAST LINE\n")
+    lines = [{"ts": 1.0, "kind": "tool_call", "tool": "bash", "args": json.dumps({"command": "grep -r x ."})},
+             {"ts": 2.0, "kind": "tool_result", "tool": "bash", "exit_code": 0, "output": str(out)}]
+    (tmp_path / "log" / "journal.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    shown = control.history(tmp_path)[-1]["output"]
+    assert shown.startswith("FIRST LINE") and shown.endswith("LAST LINE")
+    assert "bytes not shown" in export.bash_output({"args": {"command": "grep -r x ."},
+                                                    "result": {"output": str(out)}})
+
+
 def test_a_model_and_effort_chosen_while_the_model_works_are_set_when_the_turn_ends(tmp_path, client, monkeypatch):
     # The page used to send it, get "This waits until the model is done" and show nothing: the choice was lost.
     from fake_providers import FakeAnthropic, text
