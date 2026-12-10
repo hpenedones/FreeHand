@@ -569,7 +569,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
-           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False) -> Path:
+           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
+           parent_id: str | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
@@ -595,6 +596,8 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     if worktree and project:
         info.update(project=str(worktree["project"]), worktree={k: str(worktree.get(k) or "")
                                                                  for k in ("branch", "base")})
+    if parent_id:
+        info["parent_id"] = parent_id
     (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     return d
 
@@ -774,6 +777,16 @@ def set_title(d: Path, title: str) -> None:
     path = d / "session.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["title"] = title
+    _atomic_write_json(path, data)
+
+
+def set_parent(d: Path, parent_id: str | None) -> None:
+    path = d / "session.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if parent_id:
+        data["parent_id"] = parent_id
+    else:
+        data.pop("parent_id", None)
     _atomic_write_json(path, data)
 
 

@@ -299,6 +299,7 @@ class Controller:
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
+                "parent_id": info.get("parent_id") or None,
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,

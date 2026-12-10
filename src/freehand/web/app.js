@@ -100,7 +100,9 @@ const recall = (key, fallback) => {
 };
 const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
 view.folded = new Set(recall("folded", []));
+view.parentsFolded = new Set(recall("parentsFolded", []));    // parent sessions whose children are collapsed
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
+view.nextParent = null;                                       // { id, title } when starting a child session
 view.unfolded = new Set();                            // projects showing every session, not only the latest few
 view.next = recall("next", null);                     // the model and effort picked before there is a session
 view.groupBy = recall("groupBy", "project") === "recent" ? "recent" : "project";
@@ -2891,7 +2893,43 @@ function orderSessions(sessions) {
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
-function sessionRow(s, meta) {
+function buildSessionTree(sessions) {
+  const byId = new Map(sessions.map((s) => [s.id, { s, children: [] }]));
+  const roots = [];
+  const createsCycle = (childId, parentId) => {
+    const visited = new Set([childId]);
+    let cur = parentId;
+    while (cur && byId.has(cur)) {
+      if (visited.has(cur)) return true;
+      visited.add(cur);
+      cur = byId.get(cur).s.parent_id;
+    }
+    return false;
+  };
+  for (const node of byId.values()) {
+    const pid = node.s.parent_id;
+    if (pid && byId.has(pid) && !createsCycle(node.s.id, pid)) byId.get(pid).children.push(node);
+    else roots.push(node);
+  }
+  const rank = (s) => s.busy ? 0 : unreadRow(s) ? 1 : hasDraft(s.id) ? 2 : 3;
+  const treeRank = (node) => Math.min(rank(node.s), ...node.children.map(treeRank));
+  const sortNodes = (nodes) => {
+    nodes.sort((a, b) => treeRank(a) - treeRank(b) || Number(Boolean(b.s.pinned)) - Number(Boolean(a.s.pinned)));
+    for (const node of nodes) sortNodes(node.children);
+  };
+  sortNodes(roots);
+  return roots;
+}
+
+function descendantsOf(node) {
+  const out = [];
+  for (const child of node.children) {
+    out.push(child.s, ...descendantsOf(child));
+  }
+  return out;
+}
+
+function sessionRow(s, meta, tree = null) {
   if (!(s.id in seen) || (s.id === view.session && !document.hidden)) markSeen(s.id, s.updated);
   const unread = !s.busy && s.updated > seen[s.id] + 1;
   const drafted = !s.busy && !unread && hasDraft(s.id);
@@ -2935,8 +2973,38 @@ function sessionRow(s, meta) {
     pin.setAttribute("role", "img");
     name.prepend(pin);
   }
+  if (tree?.depth) row.classList.add("child");
+  const extras = [];
+  if (tree?.children?.length) {
+    const desc = descendantsOf(tree);
+    row.classList.add("has-children");
+    row.classList.toggle("folded", Boolean(tree.folded));
+    const toggle = el("button", "child-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", String(!tree.folded));
+    toggle.setAttribute("aria-label", `${tree.folded ? "Show" : "Hide"} ${plural(desc.length, "child session")}`);
+    toggle.title = toggle.getAttribute("aria-label");
+    toggle.append(icon("chev"), el("span", "child-count", String(desc.length)));
+    if (tree.folded) {
+      const working = desc.some((d) => d.busy);
+      const fresh = !working && desc.some((d) => unreadRow(d));
+      if (working || fresh) {
+        const dot = el("span", "dot " + (working ? "working" : "unread"));
+        if (working) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
+        toggle.append(dot);
+      }
+    }
+    toggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (view.parentsFolded.has(s.id)) view.parentsFolded.delete(s.id);
+      else view.parentsFolded.add(s.id);
+      keep("parentsFolded", [...view.parentsFolded]);
+      drawSessions();
+    });
+    extras.push(toggle);
+  }
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
-  row.append(name, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
+  row.append(name, ...extras, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
   const open = () => { $("app").classList.remove("nav"); drawSideButtons(); guard(openSession)(s.id); };
   row.addEventListener("click", open);
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
@@ -3018,17 +3086,31 @@ function projectHead(p, open) {
   return head;
 }
 
+function appendSessionTree(box, node, depth) {
+  const folded = Boolean(node.children.length && view.parentsFolded.has(node.s.id));
+  box.append(sessionRow(node.s, when(node.s.updated), { depth, children: node.children, folded }));
+  if (node.children.length && !folded) {
+    const list = el("div", "child-list");
+    for (const child of node.children) appendSessionTree(list, child, depth + 1);
+    box.append(list);
+  }
+}
+
 function appendSessions(box, group) {
-  const sessions = orderSessions(group.sessions);
-  const at = sessions.findIndex((s) => s.id === view.session);
-  const count = view.unfolded.has(group.path) ? sessions.length : Math.max(SHOWN, at + 1);
-  for (const s of sessions.slice(0, count)) box.append(sessionRow(s, when(s.updated)));
+  const roots = buildSessionTree(group.sessions);
+  const hasId = (node, id) => node.s.id === id || node.children.some((c) => hasId(c, id));
+  const at = roots.findIndex((n) => hasId(n, view.session));
+  const count = view.unfolded.has(group.path) ? roots.length : Math.max(SHOWN, at + 1);
+  const shown = roots.slice(0, count);
+  for (const node of shown) appendSessionTree(box, node, 0);
+  const shownTotal = shown.reduce((n, node) => n + 1 + descendantsOf(node).length, 0);
   if (!group.sessions.length) {
     const kind = group.path === null ? "conversations" : "sessions";
     box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
   }
-  if (group.count > count) {
-    const all = el("button", "all", `Show ${group.count - count} more`);
+  const hidden = Math.max(0, group.count - shownTotal);
+  if (hidden > 0) {
+    const all = el("button", "all", `Show ${hidden} more`);
     all.type = "button";
     all.addEventListener("click", guard(async () => {
       const had = view.unfolded.has(group.path);
@@ -3037,7 +3119,7 @@ function appendSessions(box, group) {
       else { all.disabled = true; await loadOverview(); }      // the rest of them, from the server
     }));
     box.append(all);
-  } else if (view.unfolded.has(group.path) && group.count > SHOWN) {
+  } else if (view.unfolded.has(group.path) && roots.length > SHOWN) {
     const fewer = el("button", "all", "Show fewer");
     fewer.type = "button";
     fewer.addEventListener("click", () => { view.unfolded.delete(group.path); drawSessions(); });
@@ -3298,6 +3380,8 @@ const showArchived = guard(async (p) => {
 function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
   return [
     ["Rename", () => renameSession(id, title)],
+    ...(flags.archived ? [] : [["New child session", () => startChildSession(id, title, flags)]]),
+    ...(flags.parent_id ? [["Detach from parent", () => detachSession(id)]] : []),
     ["Copy session ID", () => copy(id, "session ID copied")],
     ...(flags.archived ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
                                                                                          !flags.pinned)]]),
@@ -3311,6 +3395,21 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
     ["Delete", () => deleteSession(id, title), "danger"],
   ];
 }
+
+function startChildSession(id, title, flags = {}) {
+  const folder = flags.project_path !== undefined ? flags.project_path
+    : id === view.session ? (view.state?.project ?? null) : view.cwd;
+  $("app").classList.remove("nav");
+  drawSideButtons();
+  return openFolder(folder, { id, title: title || id });
+}
+
+const detachSession = guard(async (id) => {
+  const data = await api(`/api/sessions/${id}/parent`, { parent_id: null });
+  if (id === view.session) setState(data.state);
+  await loadOverview();
+  toast("detached from parent");
+});
 
 const flagSession = guard(async (id, name, on, undone = false) => {
   const data = await api(`/api/sessions/${id}/flag`, { name, on });
@@ -3409,6 +3508,20 @@ function welcome(still = false) {
     else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(view.cwd)), icon("chev"));
     where.addEventListener("click", () => pickProject(where));
     box.append(where);
+  }
+  if (view.nextParent) {
+    const chip = el("div", "chip child-of");
+    const clear = el("button", "icon");
+    clear.type = "button";
+    clear.setAttribute("aria-label", "Clear parent session");
+    clear.title = "Clear parent session";
+    clear.append(icon("close"));
+    clear.addEventListener("click", () => {
+      view.nextParent = null;
+      if (!view.session) log.replaceChildren(welcome(true));
+    });
+    chip.append(icon("branch"), el("span", "", "Child of"), el("b", "", view.nextParent.title), clear);
+    box.append(chip);
   }
   return box;
 }
@@ -3652,6 +3765,7 @@ async function openSession(id, carry = false) {
       bringDraft();
     }
   }
+  view.nextParent = null;
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
@@ -3735,8 +3849,10 @@ function watchServer(id, stream) {
 }
 
 async function createSession() {
-  const extra = window.freehandNewSession?.() || {};      // a worktree of its own, chosen under the message
+  const extra = { ...(window.freehandNewSession?.() || {}),
+                  ...(view.nextParent ? { parent_id: view.nextParent.id } : {}) };
   const made = (id) => {
+    view.nextParent = null;
     dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
     return id;
   };
@@ -6237,8 +6353,9 @@ $("title").addEventListener("click", () => {
 // there (ensureSession), and the conversation it opens is left open; what is typed meanwhile stays in the input.
 // Before, the message went to the project before, and the page went back to the new one's start, empty.
 let folderLoad = 0;
-const openFolder = guard(async (folder) => {
+const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
+  view.nextParent = parent;
   clearSession();
   const shown = input.value;
   const loading = view.opening = loadOverview(folder);

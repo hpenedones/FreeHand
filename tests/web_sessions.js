@@ -117,6 +117,35 @@ const cases = {
     vm.runInContext('rows[2].busy = true', context);
     assert.equal(ids(), "working1,working2,fresh,file,draft,image,quiet,spaces,new");
   },
+  async nested_tree() {
+    const context = vm.createContext({
+      localStorage: { getItem() { return null; }, setItem() {} },
+      view: { session: null }, document: { hidden: false },
+      drafts: {}, draftImages: {}, draftFiles: {},
+    });
+    vm.runInContext(app.slice(app.indexOf("const SHOWN ="), app.indexOf("function sessionRow(")), context);
+    const out = vm.runInContext(`
+      const rows = [
+        { id: "p1", updated: 100, busy: false, parent_id: null },
+        { id: "c1", updated: 90, busy: false, parent_id: "p1" },
+        { id: "g1", updated: 80, busy: true, parent_id: "c1" },
+        { id: "p2", updated: 110, busy: false, parent_id: null },
+        { id: "orphan", updated: 70, busy: false, parent_id: "archived-parent" },
+        { id: "cycA", updated: 60, busy: false, parent_id: "cycB" },
+        { id: "cycB", updated: 50, busy: false, parent_id: "cycA" },
+      ];
+      const tree = buildSessionTree(rows);
+      const shape = (nodes) => nodes.map((n) => [n.s.id, shape(n.children)]);
+      ({ roots: shape(tree), p1Desc: descendantsOf(tree[0]).map((s) => s.id) });
+    `, context);
+    // p1 bubbles above p2 because its grandchild g1 is busy; orphan becomes root; cycle does not hang or drop nodes.
+    assert.equal(JSON.stringify(out.roots[0]), JSON.stringify(["p1", [["c1", [["g1", []]]]]]));
+    assert.equal(JSON.stringify(out.p1Desc), JSON.stringify(["c1", "g1"]));
+    const rootIds = out.roots.map((r) => r[0]);
+    assert.ok(rootIds.includes("p2") && rootIds.includes("orphan"));
+    const allIds = JSON.stringify(out.roots);
+    assert.ok(allIds.includes("cycA") && allIds.includes("cycB"));
+  },
   async startup_navigation() {
     const b = browser();
     b.context.location.hash = "";
