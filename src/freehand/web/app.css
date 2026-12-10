@@ -250,6 +250,10 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #sessions .row .child-toggle .i { width: 11px; height: 11px; transition: transform .12s ease; }
 #sessions .row.has-children:not(.folded) .child-toggle .i { transform: rotate(90deg); }
 #sessions .row .child-toggle .dot { position: static; width: 6px; height: 6px; margin: 0 0 0 2px; }
+#sessions .row .child-stat { display: inline-flex; align-items: center; gap: 2px; margin-left: 3px;
+  font-size: 10.5px; font-variant-numeric: tabular-nums; }
+#sessions .row .child-stat.failed { color: var(--red); }
+#sessions .row .child-stat .dot { margin: 0; }
 #sessions .row .row-resume { flex: none; width: 20px; height: 20px; border-radius: 6px; color: var(--red);
   background: color-mix(in srgb, var(--red) 12%, transparent); align-self: center; }
 #sessions .row .row-resume .i { width: 11px; height: 11px; fill: currentColor; }

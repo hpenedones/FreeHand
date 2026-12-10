@@ -3119,9 +3119,12 @@ function sessionRow(s, meta, tree = null) {
   more.dataset.menu = `session:${s.id}`;
   if (document.querySelector(".pop") && view.menuFrom?.dataset.menu === more.dataset.menu) more.classList.add("open");
   more.append(icon("more"));
+  const desc = tree?.children?.length ? descendantsOf(tree) : [];
+  const failedChildren = desc.filter((d) => canResumeSession(d)).map((d) => d.id);
+  const menuFlags = failedChildren.length ? { ...s, _failedChildren: failedChildren } : s;
   more.addEventListener("click", (event) => {
     event.stopPropagation();
-    popMenu(more, sessionMenu(s.id, s.title, s, more));
+    popMenu(more, sessionMenu(s.id, s.title, menuFlags, more));
   });
   const name = el("span", "name", s.title || "(no title)");
   if (s.pinned) {
@@ -3133,23 +3136,33 @@ function sessionRow(s, meta, tree = null) {
   if (tree?.depth) row.classList.add("child");
   const extras = [];
   if (tree?.children?.length) {
-    const desc = descendantsOf(tree);
     row.classList.add("has-children");
     row.classList.toggle("folded", Boolean(tree.folded));
+    const nBusy = desc.filter((d) => d.busy).length;
+    const nFailed = failedChildren.length;
+    const nUnread = desc.filter((d) => !d.busy && !canResumeSession(d) && unreadRow(d)).length;
+    const parts = [nBusy ? `${nBusy} running` : "", nFailed ? `${nFailed} failed` : "",
+      nUnread ? `${nUnread} unread` : ""].filter(Boolean);
     const toggle = el("button", "child-toggle");
     toggle.type = "button";
     toggle.setAttribute("aria-expanded", String(!tree.folded));
-    toggle.setAttribute("aria-label", `${tree.folded ? "Show" : "Hide"} ${plural(desc.length, "child session")}`);
+    const baseLabel = `${tree.folded ? "Show" : "Hide"} ${plural(desc.length, "child session")}`;
+    toggle.setAttribute("aria-label", parts.length ? `${baseLabel} (${parts.join(", ")})` : baseLabel);
     toggle.title = toggle.getAttribute("aria-label");
     toggle.append(icon("chev"), el("span", "child-count", String(desc.length)));
-    if (tree.folded) {
-      const working = desc.some((d) => d.busy);
-      const fresh = !working && desc.some((d) => unreadRow(d));
-      if (working || fresh) {
-        const dot = el("span", "dot " + (working ? "working" : "unread"));
-        if (working) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
-        toggle.append(dot);
-      }
+    if (nBusy) {
+      const st = el("span", "child-stat working");
+      const dot = el("span", "dot working");
+      dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
+      st.append(dot, String(nBusy));
+      toggle.append(st);
+    }
+    if (nFailed) {
+      const st = el("span", "child-stat failed");
+      st.append(el("span", "dot failed"), String(nFailed));
+      toggle.append(st);
+    } else if (!nBusy && tree.folded && nUnread) {
+      toggle.append(el("span", "dot unread"));
     }
     toggle.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -3202,7 +3215,7 @@ function sessionRow(s, meta, tree = null) {
   row.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     closeMenus();
-    popMenu(more, sessionMenu(s.id, s.title, s, more));
+    popMenu(more, sessionMenu(s.id, s.title, menuFlags, more));
   });
   row.title = s.title || "";                          // the whole name, where the row cuts it
   row.addEventListener("keydown", (event) => {
@@ -3613,8 +3626,10 @@ const showArchived = guard(async (p) => {
 });
 
 function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
+  const fc = flags._failedChildren || [];
   return [
     ...(canResumeSession(flags) ? [["Resume", () => resumeById(id)]] : []),
+    ...(fc.length ? [[`Resume failed children (${fc.length})`, () => resumeChildren(fc)]] : []),
     ["Rename", () => renameSession(id, title)],
     ...(flags.archived ? [] : [["New child session", () => startChildSession(id, title, flags)]]),
     ...(flags.parent_id ? [["Detach from parent", () => detachSession(id)]] : []),
@@ -5788,6 +5803,20 @@ const resumeById = guard(async (id) => {
   if (id === view.session) { await resumeSession(); return; }
   await api(`/api/sessions/${id}/message`, { text: RESUME_TEXT });
   toast("Resumed session");
+  await loadOverview();
+});
+
+const resumeChildren = guard(async (ids) => {
+  if (!ids.length) return;
+  const results = await Promise.allSettled(
+    ids.map((cid) => api(`/api/sessions/${cid}/message`, { text: RESUME_TEXT })),
+  );
+  const ok = results.filter((r) => r.status === "fulfilled").length;
+  if (!ok) {
+    const firstErr = results.find((r) => r.status === "rejected");
+    throw firstErr?.reason || new Error("Could not resume child sessions.");
+  }
+  toast(ok === ids.length ? `Resumed ${plural(ok, "child session")}` : `Resumed ${ok} of ${ids.length} child sessions`);
   await loadOverview();
 });
 

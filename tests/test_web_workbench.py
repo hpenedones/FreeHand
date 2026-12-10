@@ -529,3 +529,47 @@ def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
     badges = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-badge')].map(n => n.textContent)")
     assert badges == ["Open", "Merged"]
     assert not page.exceptions
+
+
+def test_parent_row_shows_child_status_rollup_and_resumes_failed_children(chrome_page, client):
+    from test_no_project import record
+
+    parent = create(client, True)
+    c1, c2 = create(client, True), create(client, True)
+    record(client.hub.controller(parent).dir, "Parent task", 1)
+    record(client.hub.controller(c1).dir, "Child running", 1)
+    record(client.hub.controller(c2).dir, "Child failed", 1)
+    client.hub.set_parent(c1, parent)
+    client.hub.set_parent(c2, parent)
+    client.hub.controller(c1).busy = True
+    client.hub.controller(c2).emit({"type": "turn_end", "status": "error", "summary": "Timeout"})
+    try:
+        page = chrome_page
+        start(page, client, parent)
+        page.wait_for(f"""Boolean(document.querySelector('[data-menu="session:{parent}"]'))""")
+        row_sel = f"""document.querySelector('[data-menu="session:{parent}"]').closest('.row')"""
+        assert page.eval(f"{row_sel}.querySelector('.child-stat.working')?.textContent") == "1"
+        assert page.eval(f"{row_sel}.querySelector('.child-stat.failed')?.textContent") == "1"
+        page.eval("""(() => {
+            window.__resumed = [];
+            const orig = api;
+            api = (path, body) => {
+                if (path.endsWith('/message')) {
+                    window.__resumed.push([path, body.text]);
+                    return Promise.resolve({result: 'started'});
+                }
+                return orig(path, body);
+            };
+        })()""")
+        page.eval(f"""document.querySelector('[data-menu="session:{parent}"]').click()""")
+        page.wait_for("Boolean(document.querySelector('.pop'))")
+        items = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+        assert "Resume failed children (1)" in items
+        page.eval("[...document.querySelectorAll('.pop button')]"
+                  ".find(b => b.textContent === 'Resume failed children (1)').click()")
+        page.wait_for("window.__resumed.length === 1")
+        assert page.eval("window.__resumed[0]") == [f"/api/sessions/{c2}/message",
+                                                    "Continue from where you left off."]
+        assert not page.exceptions
+    finally:
+        client.hub.controller(c1).busy = False
