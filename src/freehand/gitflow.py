@@ -340,3 +340,155 @@ def branch_diff(cwd: Path, max_chars: int = 400_000) -> dict[str, Any]:
     label = f"{branch} vs {base_label}" if branch else f"vs {base_label}"
     return {"scope": "branch", "branch": branch, "base": base_label, "branch_base": base or base_label,
             "commits": commits, "files": files, "patch": patch[:max_chars], "cut": cut, "label": label}
+
+
+_PR_URL_RE = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)")
+_JOURNAL_PRS: dict[str, tuple[float, list[str]]] = {}
+_PR_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
+_PR_INFLIGHT: set[tuple[str, str]] = set()
+_PR_CACHE_LOCK = threading.Lock()
+_PR_STATE_TTL = 120.0
+
+
+def _journal_pr_urls(session_dir: Path) -> list[str]:
+    """GitHub PR URLs mentioned in a session's conversation (excluding injected <context> blocks)."""
+    journal = session_dir / "log" / "journal.jsonl"
+    try:
+        st = journal.stat()
+    except OSError:
+        return []
+    key = str(journal)
+    with _PR_CACHE_LOCK:
+        cached = _JOURNAL_PRS.get(key)
+        if cached and cached[0] == st.st_mtime:
+            return list(cached[1])
+    urls: list[str] = []
+    seen: set[str] = set()
+    try:
+        with journal.open("rb") as f:
+            if st.st_size > 4_000_000:
+                f.seek(st.st_size - 4_000_000)
+            lines = f.read().decode("utf-8", errors="ignore").splitlines()
+        for line in lines:
+            if "github.com/" not in line or "/pull/" not in line:
+                continue
+            try:
+                ev = json.loads(line)
+                if isinstance(ev, dict):
+                    kind = ev.get("kind")
+                    if kind == "user":
+                        chunk = str(ev.get("text") or "").rsplit("</context>", 1)[-1]
+                    elif kind in ("assistant", "tool_result"):
+                        chunk = str(ev.get("text") or ev.get("output") or "")
+                    else:
+                        continue
+                else:
+                    chunk = line
+            except ValueError:
+                chunk = line
+            for m in _PR_URL_RE.finditer(chunk):
+                url = m.group(0)
+                if url not in seen:
+                    seen.add(url)
+                    urls.append(url)
+    except OSError:
+        return []
+    with _PR_CACHE_LOCK:
+        _JOURNAL_PRS[key] = (st.st_mtime, urls)
+    return urls
+
+
+def _normalize_pr(data: dict[str, Any]) -> dict[str, Any] | None:
+    url = str(data.get("url") or "")
+    num = data.get("number")
+    if not url or not num:
+        return None
+    raw_state = str(data.get("state") or "OPEN").upper()
+    state = "DRAFT" if raw_state == "OPEN" and data.get("isDraft") else raw_state
+    m = _PR_URL_RE.search(url)
+    repo = m.group(2) if m else ""
+    return {"number": int(num), "url": url, "repo": repo, "title": str(data.get("title") or ""),
+            "state": state, "branch": str(data.get("headRefName") or "")}
+
+
+def _schedule_pr_fetch(kind: str, target: str, cwd: Path) -> None:
+    if not shutil.which("gh"):
+        return
+    cache_key = (kind, target)
+    now = time.monotonic()
+    with _PR_CACHE_LOCK:
+        cached = _PR_CACHE.get(cache_key)
+        if cached and now - cached[0] < _PR_STATE_TTL:
+            return
+        if cache_key in _PR_INFLIGHT:
+            return
+        _PR_INFLIGHT.add(cache_key)
+
+    def worker() -> None:
+        found = None
+        try:
+            arg = target.split("\0", 1)[1] if kind == "branch" else target
+            out = run(cwd, ["gh", "pr", "view", arg, "--json",
+                            "number,url,state,isDraft,title,headRefName"], timeout=8)
+            raw = json.loads(out)
+            if isinstance(raw, dict):
+                found = _normalize_pr(raw)
+        except (WorkbenchError, ValueError, OSError):
+            found = None
+        with _PR_CACHE_LOCK:
+            _PR_CACHE[cache_key] = (time.monotonic(), found)
+            _PR_INFLIGHT.discard(cache_key)
+
+    threading.Thread(target=worker, name="freehand-pr", daemon=True).start()
+
+
+def _github_repo(cwd: Path | None) -> tuple[Path | None, str, str]:
+    """Return (root, branch, default_base) if *cwd* is a Git repo with a GitHub remote, else (None, '', '')."""
+    if not cwd or not cwd.is_dir():
+        return None, "", ""
+    try:
+        root = git_root(cwd)
+    except WorkbenchError:
+        return None, "", ""
+    remotes = _try(root, "remote").splitlines()
+    remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
+    if not remote or not web_url(_try(root, "remote", "get-url", remote)):
+        return None, "", ""
+    return root, _try(root, "branch", "--show-current"), default_branch(root, remote)
+
+
+def session_prs(session_dir: Path, cwd: Path | None, branch: str = "", *, fetch: bool = True) -> list[dict[str, Any]]:
+    """Cached PRs for a session (current branch + journal PR URLs). Never blocks on network I/O."""
+    root, cur_branch, base = _github_repo(cwd)
+    active_branch = cur_branch or branch
+    urls = _journal_pr_urls(session_dir)
+    if not root and not urls:
+        return []
+    branch_key = f"{root}\0{active_branch}" if root and active_branch and active_branch != base else ""
+    if fetch:
+        if branch_key and root:
+            _schedule_pr_fetch("branch", branch_key, root)
+        fetch_cwd = root or (cwd if cwd and cwd.is_dir() else Path.home())
+        for u in urls[-6:]:
+            _schedule_pr_fetch("url", u, fetch_cwd)
+    by_url: dict[str, dict[str, Any]] = {}
+    with _PR_CACHE_LOCK:
+        cur_pr = _PR_CACHE.get(("branch", branch_key), (0.0, None))[1] if branch_key else None
+        if cur_pr:
+            by_url[cur_pr["url"]] = {**cur_pr, "current": True}
+        for u in urls:
+            info = _PR_CACHE.get(("url", u), (0.0, None))[1]
+            if info and info["url"] not in by_url:
+                by_url[info["url"]] = {**info, "current": bool(active_branch and info.get("branch") == active_branch)}
+    if not by_url:
+        return []
+    prs = list(by_url.values())
+    has_active = any(p["state"] in ("OPEN", "DRAFT") for p in prs)
+    # If the session moved to a new branch with no PR yet (or has an open PR), earlier merged PRs are superseded.
+    moved_on = bool(branch_key and not cur_pr)
+    for p in prs:
+        p["superseded"] = p["state"] == "MERGED" and (has_active or (moved_on and not p["current"]))
+    # Strip order: dimmed/older merged or closed first (left), active open/draft last (right).
+    rank = lambda p: (1 if p["state"] in ("OPEN", "DRAFT") else 0, 1 if p["current"] else 0, p["number"])
+    prs.sort(key=rank)
+    return prs

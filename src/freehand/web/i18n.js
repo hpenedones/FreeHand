@@ -273,6 +273,7 @@
     "Recently changed": "最近更新", "✓ Recently changed": "✓ 最近更新",
     "By agent": "按智能体", "✓ By agent": "✓ 按智能体", "Unknown agent": "未知模型",
     "Group sessions by agent": "按智能体分组会话", "Model and connection": "模型与连接",
+    "Pull requests": "拉取请求", "Open": "开放", "Draft": "草稿", "Merged": "已合并", "Closed": "已关闭",
     "Today": "今天", "Yesterday": "昨天", "Previous 7 days": "过去 7 天",
     "Previous 30 days": "过去 30 天", "Older": "更早",
     "Group sessions by project": "按项目分组会话", "Group sessions by recently changed": "按最近更新分组会话",

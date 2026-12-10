@@ -48,6 +48,15 @@ const ICONS = {
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
   listFilter: "M4 6h16M7 12h10M10 18h4",
+  prOpen: "M6 6m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"
+    + "M18 18m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 8.5v10M13 6h2.5a2.5 2.5 0 0 1 2.5 2.5v7",
+  prMerged: "M6 6m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"
+    + "M18 18m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"
+    + "M6 18m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 8.5v7M18 15.5A9 9 0 0 0 8.5 6",
+  prDraft: "M6 6m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"
+    + "M18 18m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 8.5v10M18 10v5.5",
+  prClosed: "M6 6m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"
+    + "M18 18m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 8.5v10M15.5 3.5l5 5M20.5 3.5l-5 5",
 };
 const icon = (name) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -2960,6 +2969,34 @@ function descendantsOf(node) {
   return out;
 }
 
+function prMeta(pr) {
+  const st = (pr.state || "OPEN").toUpperCase();
+  if (st === "MERGED") return { glyph: "prMerged", cls: pr.superseded ? "merged dim" : "merged", label: "Merged" };
+  if (st === "DRAFT") return { glyph: "prDraft", cls: "draft", label: "Draft" };
+  if (st === "CLOSED") return { glyph: "prClosed", cls: "closed", label: "Closed" };
+  return { glyph: "prOpen", cls: "open", label: "Open" };
+}
+
+function openPrPopover(anchor, prs) {
+  // Popover shows active / current PRs first, then earlier merged or closed ones.
+  const ordered = [...prs].reverse();
+  const rows = ["Pull requests"];
+  for (const pr of ordered) {
+    const m = prMeta(pr);
+    const item = el("span", "pr-pop-item");
+    const ico = el("span", `pr-ico ${m.cls}`);
+    ico.append(icon(m.glyph));
+    const num = el("span", `pr-pop-num ${m.cls.split(" ")[0]}`, `#${pr.number}`);
+    const title = el("span", "pr-pop-title", pr.title || pr.url);
+    const tags = [pr.current ? "current branch" : "", pr.repo || ""].filter(Boolean);
+    if (tags.length) title.append(el("span", "pr-pop-repo", ` · ${tags.join(" · ")}`));
+    const badge = el("span", `pr-pop-badge ${m.cls.split(" ")[0]}`, m.label);
+    item.append(ico, num, title, badge);
+    rows.push([item, () => window.open(pr.url, "_blank", "noopener,noreferrer"), "pr-pop-row"]);
+  }
+  popMenu(anchor, rows, "pr-pop");
+}
+
 function sessionRow(s, meta, tree = null) {
   if (!(s.id in seen) || (s.id === view.session && !document.hidden)) markSeen(s.id, s.updated);
   const unread = !s.busy && s.updated > seen[s.id] + 1;
@@ -3035,6 +3072,27 @@ function sessionRow(s, meta, tree = null) {
       drawSessions();
     });
     extras.push(toggle);
+  }
+  if (Array.isArray(s.prs) && s.prs.length) {
+    const strip = el("button", "pr-strip");
+    strip.type = "button";
+    strip.setAttribute("aria-haspopup", "menu");
+    const summary = [...s.prs].reverse().map((p) => `#${p.number} ${prMeta(p).label}`).join(" · ");
+    strip.title = summary;
+    strip.setAttribute("aria-label", `Pull requests: ${summary}`);
+    const shown = s.prs.slice(-3), extra = s.prs.length - shown.length;
+    if (extra > 0) strip.append(el("span", "pr-more", `+${extra}`));
+    for (const pr of shown) {
+      const m = prMeta(pr);
+      const ico = el("span", `pr-ico ${m.cls}`);
+      ico.append(icon(m.glyph));
+      strip.append(ico);
+    }
+    strip.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openPrPopover(strip, s.prs);
+    });
+    extras.push(strip);
   }
   if (failed) {
     const resumeBtn = el("button", "icon row-resume");

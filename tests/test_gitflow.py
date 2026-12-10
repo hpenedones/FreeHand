@@ -257,3 +257,24 @@ def test_branch_changes_include_committed_uncommitted_and_untracked_against_main
     assert status == 200 and {f["path"] for f in api_diff["files"]} == {"base.txt", "wip.txt", "fresh.txt"}
     status, turn_diff = client.request(f"/api/sessions/{sid}/changes")
     assert status == 200 and turn_diff["branch"] == "feat/demo" and turn_diff["branch_base"] == "main"
+
+
+def test_session_prs_marks_earlier_merged_pr_superseded_when_new_pr_is_open(tmp_path):
+    import time
+    from freehand import gitflow
+
+    sdir = tmp_path / "sess"
+    (sdir / "log").mkdir(parents=True)
+    u1 = "https://github.com/acme/matopt/pull/281"
+    u2 = "https://github.com/acme/matopt/pull/289"
+    (sdir / "log" / "journal.jsonl").write_text(f"{u1}\n{u2}\n", encoding="utf-8")
+    now = time.monotonic()
+    with gitflow._PR_CACHE_LOCK:
+        gitflow._PR_CACHE[("url", u1)] = (now, {"number": 281, "url": u1, "repo": "matopt",
+                                                "title": "Old refactor", "state": "MERGED", "branch": "old"})
+        gitflow._PR_CACHE[("url", u2)] = (now, {"number": 289, "url": u2, "repo": "matopt",
+                                                "title": "New feature", "state": "OPEN", "branch": "feat/new"})
+    prs = gitflow.session_prs(sdir, None, "feat/new", fetch=False)
+    assert [p["number"] for p in prs] == [281, 289]
+    assert prs[0]["state"] == "MERGED" and prs[0]["superseded"] is True
+    assert prs[1]["state"] == "OPEN" and prs[1]["current"] is True and prs[1]["superseded"] is False

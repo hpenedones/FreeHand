@@ -383,7 +383,14 @@ class Hub:
                 "calls": s.get("turns", 0), "busy": busy,
                 "status": session_status(s["path"], meta, busy=busy),
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived")),
-                "parent_id": s.get("parent_id") or None}
+                "parent_id": s.get("parent_id") or None,
+                "prs": self._row_prs(s)}
+
+    def _row_prs(self, s: dict[str, Any]) -> list[dict[str, Any]]:
+        from freehand import gitflow
+        cwd = Path(s["cwd"]) if s.get("cwd") else None
+        branch = (s.get("worktree") or {}).get("branch") or ""
+        return gitflow.session_prs(s["path"], cwd, branch)
 
     def flag(self, sid: str, name: str, on: bool) -> None:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in

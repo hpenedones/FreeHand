@@ -1848,3 +1848,32 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .changes-scope .btn { height: 24px; padding: 0 11px; border-radius: 999px; font-size: 12px; border: 0;
   background: transparent; color: var(--muted); }
 .changes-scope .btn.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+
+#sessions .row .pr-strip { flex: none; display: inline-flex; align-items: center; gap: 3px; border: 0;
+  background: none; padding: 0; cursor: pointer; align-self: center; }
+#sessions .row .pr-more { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 1px; }
+.pr-ico { width: 19px; height: 19px; border-radius: 6px; display: inline-flex; align-items: center;
+  justify-content: center; flex: none; }
+.pr-ico .i { width: 12px; height: 12px; }
+.pr-ico.open { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.pr-ico.draft { color: var(--muted); background: color-mix(in srgb, var(--muted) 16%, transparent); }
+.pr-ico.merged { color: var(--violet); background: color-mix(in srgb, var(--violet) 16%, transparent); }
+.pr-ico.merged.dim { opacity: .48; }
+.pr-ico.closed { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
+#sessions .row .pr-strip:hover .pr-ico { filter: brightness(1.15); }
+.pop.pr-pop { min-width: 300px; max-width: 420px; }
+.pop.pr-pop .pr-pop-row { padding: 6px 8px; }
+.pr-pop-item { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left; }
+.pr-pop-num { font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+.pr-pop-num.open { color: var(--ok); }
+.pr-pop-num.merged { color: var(--violet); }
+.pr-pop-num.draft { color: var(--muted); }
+.pr-pop-num.closed { color: var(--red); }
+.pr-pop-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px; color: var(--ink); }
+.pr-pop-repo { color: var(--faint); font-size: 11px; }
+.pr-pop-badge { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; flex: none; font-weight: 500; }
+.pr-pop-badge.open { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.pr-pop-badge.merged { color: var(--violet); background: color-mix(in srgb, var(--violet) 16%, transparent); }
+.pr-pop-badge.draft { color: var(--muted); background: color-mix(in srgb, var(--muted) 16%, transparent); }
+.pr-pop-badge.closed { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }

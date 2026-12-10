@@ -499,3 +499,33 @@ def test_changes_panel_defaults_to_branch_diff_on_feature_branch_and_switches_to
     assert turn_files == ["notes.txt"]
     assert page.eval("Boolean(document.querySelector('.undo-these'))")
     assert not page.exceptions
+
+
+def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
+    from test_no_project import record
+
+    sid = create(client, True)
+    record(client.hub.controller(sid).dir, "Orbitol integration", 1)
+    page = chrome_page
+    start(page, client, sid)
+    page.eval(f"""(() => {{
+        const s = view.overview.projects.flatMap(p => p.sessions).find(x => x.id === {sid!r})
+            || view.overview.no_project?.sessions?.find(x => x.id === {sid!r});
+        s.prs = [
+            {{number: 281, url: "https://github.com/acme/matopt/pull/281", repo: "matopt",
+              title: "Base interface", state: "MERGED", current: false, superseded: true}},
+            {{number: 289, url: "https://github.com/acme/matopt/pull/289", repo: "matopt",
+              title: "Add Orbitol", state: "OPEN", current: true, superseded: false}},
+        ];
+        drawSessions();
+    }})()""")
+    page.wait_for("Boolean(document.querySelector('#sessions .pr-strip'))")
+    classes = page.eval("[...document.querySelectorAll('#sessions .pr-strip .pr-ico')].map(n => n.className)")
+    assert classes == ["pr-ico merged dim", "pr-ico open"]
+    page.eval("document.querySelector('#sessions .pr-strip').click()")
+    page.wait_for("Boolean(document.querySelector('.pop.pr-pop'))")
+    nums = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-num')].map(n => n.textContent)")
+    assert nums == ["#289", "#281"]
+    badges = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-badge')].map(n => n.textContent)")
+    assert badges == ["Open", "Merged"]
+    assert not page.exceptions
