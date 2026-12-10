@@ -6356,6 +6356,24 @@ $("menu").append(icon("menu"));
 $("more").append(icon("moreVertical"));
 $("attach").append(icon("plus"));
 $("new").prepend(icon("plus"));
+$("new").title = `New conversation (${MOD}N)`;
+(() => {
+  const nav = document.querySelector(".primary-nav");
+  if (!nav) return;
+  const hint = el("span", "nav-hint");
+  nav.append(hint);
+  const labels = { new: "New conversation", quick: "Search", inbox: "Activity" };
+  for (const id of Object.keys(labels)) {
+    const btn = $(id);
+    if (!btn) continue;
+    const show = () => { hint.textContent = labels[id]; };
+    const hide = () => { if (hint.textContent === labels[id]) hint.textContent = ""; };
+    btn.addEventListener("mouseenter", show);
+    btn.addEventListener("focus", show);
+    btn.addEventListener("mouseleave", hide);
+    btn.addEventListener("blur", hide);
+  }
+})();
 $("add-project").append(icon("plus"));
 $("new-conversation").append(icon("plus"));
 $("group-sessions").append(icon("listFilter"));
