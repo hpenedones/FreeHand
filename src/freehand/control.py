@@ -317,6 +317,7 @@ class Controller:
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "parent_id": info.get("parent_id") or None,
+                "worktree": bool(info.get("worktree")),
                 "status": session_status(self.dir, m, busy=bool(self.busy or self.elsewhere)),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),

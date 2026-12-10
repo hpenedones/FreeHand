@@ -377,6 +377,7 @@ class Hub:
         return {"id": s["id"], "title": s.get("title") or "", "updated": s["updated"], "asked": s["asked"],
                 "project": Path(folder).name if folder else "No project", "project_path": folder,
                 "branch": (s.get("worktree") or {}).get("branch") or "",
+                "worktree": bool(s.get("worktree")),
                 "model": str(cfg.get("model") or ""),
                 "connection": str(cfg.get("connection_id") or ""),
                 "service": ui.service_text(cfg, str(meta.get("auth") or "")),
@@ -426,6 +427,23 @@ class Hub:
                 seen.add(cur)
                 cur = session.info(root / cur).get("parent_id") or None
         return parent_id
+
+    def cleanup_worktree(self, sid: str, *, force: bool = False) -> dict[str, Any]:
+        from freehand import gitflow
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
+            raise ApiError(404, "Session not found.")
+        d = session.sessions_dir() / sid
+        if not (d / "session.json").exists():
+            raise ApiError(404, "Session not found.")
+        c = self.controllers.get(sid)
+        if c and (c.busy or c.elsewhere):
+            raise ApiError(409, "Stop the session before cleaning up its worktree.")
+        res = gitflow.cleanup_worktree(d, force=force)
+        if c:
+            state = c.state()
+            c.emit({"type": "flags", "state": state})
+            res["state"] = state
+        return res
 
     def set_parent(self, sid: str, parent_id: Any) -> dict[str, Any]:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
@@ -1324,6 +1342,8 @@ class Handler(BaseHTTPRequestHandler):
                 return {**done, "pictures": pictures, "state": c.state(), "history": history(c.dir)}
             if action == "parent":
                 return {"state": hub.set_parent(parts[2], data.get("parent_id"))}
+            if action == "cleanup-worktree":
+                return hub.cleanup_worktree(parts[2], force=bool(data.get("force")))
             if action == "flag":
                 name = str(data.get("name"))
                 if name not in ("pinned", "archived"):

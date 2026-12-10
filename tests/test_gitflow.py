@@ -278,3 +278,30 @@ def test_session_prs_marks_earlier_merged_pr_superseded_when_new_pr_is_open(tmp_
     assert [p["number"] for p in prs] == [281, 289]
     assert prs[0]["state"] == "MERGED" and prs[0]["superseded"] is True
     assert prs[1]["state"] == "OPEN" and prs[1]["current"] is True and prs[1]["superseded"] is False
+
+
+def test_cleanup_worktree_removes_managed_worktree_and_branch(client):
+    import os
+    import subprocess
+
+    sid_base = create(client)
+    root = client.hub.controller(sid_base).cwd
+    env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@e.st",
+           "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@e.st"}
+    run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, env=env, capture_output=True, text=True)
+    run("init", "-b", "main")
+    (root / "a.txt").write_text("hi\n")
+    run("add", "a.txt")
+    run("commit", "-m", "init")
+
+    status, created = client.request("/api/sessions", {"cwd": str(root), "worktree": {"branch": "feat/clean-me"}})
+    assert status == 200
+    sid = created["id"]
+    wt_dir = client.hub.controller(sid).cwd
+    assert wt_dir.is_dir() and wt_dir != root
+
+    status, res = client.request(f"/api/sessions/{sid}/cleanup-worktree", {})
+    assert status == 200, res
+    assert res["removed_worktree"] is True and res["deleted_branch"] == "feat/clean-me"
+    assert not wt_dir.exists()
+    assert "feat/clean-me" not in run("branch", "--list").stdout

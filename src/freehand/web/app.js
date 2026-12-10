@@ -3060,7 +3060,7 @@ function prMeta(pr) {
   return { glyph: "prOpen", cls: "open", label: "Open" };
 }
 
-function openPrPopover(anchor, prs) {
+function openPrPopover(anchor, prs, sessionRowData = null) {
   // Popover shows active / current PRs first, then earlier merged or closed ones.
   const ordered = [...prs].reverse();
   const rows = ["Pull requests"];
@@ -3076,6 +3076,10 @@ function openPrPopover(anchor, prs) {
     const badge = el("span", `pr-pop-badge ${m.cls.split(" ")[0]}`, m.label);
     item.append(ico, num, title, badge);
     rows.push([item, () => window.open(pr.url, "_blank", "noopener,noreferrer"), "pr-pop-row"]);
+  }
+  if (sessionRowData?.worktree && !sessionRowData.busy && prs.some((p) => p.state === "MERGED")) {
+    rows.push("-", ["Clean up worktree & branch…", () => cleanupWorktree(sessionRowData.id, sessionRowData.branch),
+      "danger"]);
   }
   popMenu(anchor, rows, "pr-pop");
 }
@@ -3173,7 +3177,7 @@ function sessionRow(s, meta, tree = null) {
     }
     strip.addEventListener("click", (event) => {
       event.stopPropagation();
-      openPrPopover(strip, s.prs);
+      openPrPopover(strip, s.prs, s);
     });
     extras.push(strip);
   }
@@ -3618,6 +3622,7 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
     ...(flags.archived ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
                                                                                          !flags.pinned)]]),
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
+    ...(flags.worktree && !flags.busy ? [["Clean up worktree…", () => cleanupWorktree(id, flags.branch)]] : []),
     [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
       ["Export as a web page", () => { void exportSession(id); }],
@@ -3635,6 +3640,27 @@ function startChildSession(id, title, flags = {}) {
   drawSideButtons();
   return openFolder(folder, { id, title: title || id });
 }
+
+const cleanupWorktree = guard(async (id, branch = "") => {
+  const detail = branch
+    ? `Removes this session's worktree folder and deletes local branch “${branch}”. The conversation history stays.`
+    : "Removes this session's worktree folder. The conversation history stays.";
+  if (!await confirmDialog("Clean up worktree?", detail, "Clean up", { danger: true })) return;
+  let res;
+  try {
+    res = await api(`/api/sessions/${id}/cleanup-worktree`, {});
+  } catch (err) {
+    if (!String(err.message || "").toLowerCase().includes("untracked")
+        && !String(err.message || "").toLowerCase().includes("modified")) throw err;
+    if (!await confirmDialog("Worktree has uncommitted changes",
+      `${err.message}\n\nForce-remove the worktree and discard its uncommitted files?`,
+      "Force clean up", { danger: true })) return;
+    res = await api(`/api/sessions/${id}/cleanup-worktree`, { force: true });
+  }
+  if (id === view.session && res.state) setState(res.state);
+  await loadOverview();
+  toast(res.deleted_branch ? `Cleaned up worktree and branch ${res.deleted_branch}` : "Cleaned up worktree");
+});
 
 const detachSession = guard(async (id) => {
   const data = await api(`/api/sessions/${id}/parent`, { parent_id: null });

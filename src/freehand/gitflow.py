@@ -506,3 +506,42 @@ def session_prs(session_dir: Path, cwd: Path | None, branch: str = "", *, fetch:
     rank = lambda p: (1 if p["state"] in ("OPEN", "DRAFT") else 0, 1 if p["current"] else 0, p["number"])
     prs.sort(key=rank)
     return prs
+
+
+def cleanup_worktree(session_dir: Path, *, force: bool = False) -> dict[str, Any]:
+    """Remove a session's managed git worktree and delete its branch; never touches the main checkout."""
+    info_path = session_dir / "session.json"
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    wt_meta = info.get("worktree")
+    require(isinstance(wt_meta, dict) and info.get("cwd") and info.get("project"),
+            "This session does not have a worktree to clean up.", 409)
+    target = Path(str(info["cwd"])).resolve()
+    managed_root = (auth.home() / "worktrees").resolve()
+    require(managed_root in target.parents, "Refusing to remove a folder outside Freehand's worktrees.", 409)
+    project = Path(str(info["project"])).resolve()
+    branch = str(wt_meta.get("branch") or "")
+    root = git_root(project)
+    removed_worktree = False
+    if target.exists():
+        args = ["worktree", "remove", *(("--force",) if force else ()), "--", str(target)]
+        git(root, *args)
+        removed_worktree = True
+    _try(root, "worktree", "prune")
+    deleted_branch = ""
+    if branch:
+        remotes = _try(root, "remote").splitlines()
+        remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
+        base = default_branch(root, remote)
+        if branch != base and _try(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+            try:
+                git(root, "branch", "-D", "--", branch)
+                deleted_branch = branch
+            except WorkbenchError:
+                pass
+    info.pop("worktree", None)
+    info["worktree_cleaned"] = True
+    info["cwd"] = str(project)
+    tmp = info_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
+    tmp.replace(info_path)
+    return {"removed_worktree": removed_worktree, "deleted_branch": deleted_branch}
