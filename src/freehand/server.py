@@ -406,6 +406,12 @@ class Hub:
         if name == "archived" and on:
             data.pop("pinned", None)                         # an archived session is out of the list, pins too
         session._atomic_write_json(path, data)
+        if name == "archived" and on and data.get("worktree") and not (c.busy or c.elsewhere):
+            from freehand import gitflow
+            try:
+                gitflow.cleanup_worktree(c.dir, force=False)
+            except Exception:  # noqa: BLE001 -- keep dirty worktrees intact without blocking archive
+                pass
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
 
     def validate_parent(self, parent_id: Any, *, child_id: str | None = None) -> str | None:
@@ -757,6 +763,12 @@ class Hub:
         c.idle()
         if c.locked_elsewhere():
             raise ApiError(409, "This session is working in another process. Stop it before deleting it.")
+        if session.info(c.dir).get("worktree"):
+            from freehand import gitflow
+            try:
+                gitflow.cleanup_worktree(c.dir, force=False)
+            except Exception:  # noqa: BLE001 -- keep dirty worktrees intact without blocking delete
+                pass
         owned = [t for t in list(self.workbench.terminals.values()) if t.owner == sid]
         if any(t.process.poll() is None for t in owned):
             raise ApiError(409, "Close this conversation's integrated terminals before deleting it.")
