@@ -47,6 +47,7 @@ const ICONS = {
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
+  listFilter: "M4 6h16M7 12h10M10 18h4",
 };
 const icon = (name) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -89,6 +90,7 @@ const view = {
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
+  recentShown: 0,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
   assetTimer: null,
 };
@@ -101,6 +103,7 @@ view.folded = new Set(recall("folded", []));
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
 view.unfolded = new Set();                            // projects showing every session, not only the latest few
 view.next = recall("next", null);                     // the model and effort picked before there is a session
+view.groupBy = recall("groupBy", "project") === "recent" ? "recent" : "project";
 
 // One fetch's answer, as api() and the group fetches both read one: a 401/403 is the page outliving its server
 // (STALE), anything else not-ok raises the server's message. The group fetches share this so they cannot show
@@ -2404,6 +2407,14 @@ function commandPalette() {
         ["Actions", [
           ...(matches("Filter sessions") ? [{ label: "Filter sessions", detail: "Search in the sidebar",
             run: filterSessions }] : []),
+          ...(view.groupBy !== "recent" && matches("Group sessions by recently changed") ? [{
+            label: "Group sessions by recently changed", detail: "Today, Yesterday, and earlier",
+            run: () => setGroupBy("recent"),
+          }] : []),
+          ...(view.groupBy !== "project" && matches("Group sessions by project") ? [{
+            label: "Group sessions by project", detail: "Conversations and Projects",
+            run: () => setGroupBy("project"),
+          }] : []),
           ...(view.overview?.no_project?.archived && matches("Archived conversations")
             ? [{ label: "Archived conversations", detail: String(view.overview.no_project.archived),
               run: () => showArchived(view.overview.no_project) }] : []),
@@ -2793,6 +2804,7 @@ async function loadOverview(cwd, current = () => true) {
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
   if (view.projectsShown) query.set("projects", String(view.projectsShown));
+  if (view.recentShown) query.set("recent", String(view.recentShown));
   if (view.unfolded.size) query.set("all", [...view.unfolded].filter((p) => p !== null).join("\n"));
   if (view.unfolded.has(null)) query.set("all_no_project", "1");
   const data = await api("/api/state" + (String(query) ? `?${query}` : ""));
@@ -3046,21 +3058,71 @@ function drawSessions() {
   }
 }
 
+const RECENT_BUCKETS = ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"];
+
+// Local calendar midnights, so "Today" and "Yesterday" match the person's day across DST shifts.
+function dayBounds(now = new Date()) {
+  const start = (daysAgo) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime() / 1000;
+  return { today: start(0), yesterday: start(1), week: start(7), month: start(30) };
+}
+
+function recentBucket(s, bounds) {
+  if (s.busy) return "Today";
+  const ts = s.updated || s.asked || 0;
+  if (ts >= bounds.today) return "Today";
+  if (ts >= bounds.yesterday) return "Yesterday";
+  if (ts >= bounds.week) return "Previous 7 days";
+  if (ts >= bounds.month) return "Previous 30 days";
+  return "Older";
+}
+
+function recentSessions(data) {
+  if (Array.isArray(data?.recent)) return data.recent;
+  return sessionGroups(data).flatMap((g) => (g.sessions || []).map((s) => ({ ...s, project: s.project || g.name })));
+}
+
+function orderRecent(sessions) {
+  const rank = (s) => s.busy ? 0 : 1;
+  return [...sessions].sort((a, b) => rank(a) - rank(b)
+    || ((b.updated || b.asked || 0) - (a.updated || a.asked || 0))
+    || ((b.asked || 0) - (a.asked || 0)));
+}
+
+function setGroupBy(mode) {
+  const next = mode === "recent" ? "recent" : "project";
+  if (view.groupBy === next) return;
+  view.groupBy = next;
+  keep("groupBy", next);
+  drawSessions();
+}
+
+function groupMenu(anchor) {
+  const tick = (on, label) => `${on ? "✓ " : ""}${label}`;
+  popMenu(anchor, [
+    "Group sessions",
+    [tick(view.groupBy === "project", "By project"), () => setGroupBy("project")],
+    [tick(view.groupBy === "recent", "Recently changed"), () => setGroupBy("recent")],
+  ]);
+}
+
 function drawSessionLists() {
-  const conversations = $("conversation-list"), list = $("project-list"), results = $("session-search");
-  const pinnedList = $("pinned-list");
+  const conversations = $("conversation-list"), list = $("project-list"), recentList = $("recent-list");
+  const results = $("session-search"), pinnedList = $("pinned-list");
   pinnedList.replaceChildren();
   conversations.replaceChildren();
   list.replaceChildren();
+  recentList.replaceChildren();
   results.replaceChildren();
   const q = view.filter.trim().toLowerCase();
+  const byRecent = view.groupBy === "recent";
   // conversations outside a project are listed once there are some: an empty heading is not worth its room
   const loose = view.overview?.no_project;
   const none = !loose || (!loose.sessions.length && !loose.archived);
   const pinned = view.overview?.pinned || [];
   $("pinned").hidden = Boolean(q) || !pinned.length;
-  $("conversations").hidden = Boolean(q) || none;
-  $("projects").hidden = Boolean(q);
+  $("conversations").hidden = Boolean(q) || byRecent || none;
+  $("projects").hidden = Boolean(q) || byRecent;
+  $("recent").hidden = Boolean(q) || !byRecent;
   results.hidden = !q;
   stackHeads();
   const projects = view.overview?.projects || [];
@@ -3090,34 +3152,61 @@ function drawSessionLists() {
     return;
   }
   for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
-  if (!none) appendSessions(conversations, loose);
-  for (const p of projects) {
-    const open = !view.folded.has(p.path);
-    const box = el("section", "proj" + (open ? " open" : "") + (p.path === view.cwd ? " here" : ""));
-    box.append(projectHead(p, open));
-    if (open) appendSessions(box, p);
-    list.append(box);
-  }
-  if (!projects.length) list.append(el("div", "none", "No projects yet"));
-  const more = (view.overview?.projects_total || 0) - projects.length;
-  if (more > 0) {                                     // the projects past the first ones
-    const all = el("button", "all projects", `Show ${plural(more, "more project")}`);
-    all.type = "button";
-    all.addEventListener("click", guard(async () => {
-      all.disabled = true;
-      view.projectsShown = projects.length + 60;
-      await loadOverview();
-    }));
-    list.append(all);
+  if (byRecent) {
+    const bounds = dayBounds();
+    const groups = new Map(RECENT_BUCKETS.map((label) => [label, []]));
+    for (const s of orderRecent(recentSessions(view.overview))) groups.get(recentBucket(s, bounds)).push(s);
+    let shown = 0;
+    for (const [label, rows] of groups) {
+      if (!rows.length) continue;
+      shown += rows.length;
+      const box = el("section", "recent-group");
+      box.append(el("div", "recent-head", label));
+      for (const s of rows) box.append(sessionRow(s, s.project || "No project"));
+      recentList.append(box);
+    }
+    if (!shown) recentList.append(el("div", "none", "No sessions yet"));
+    const more = (view.overview?.recent_total || 0) - (view.overview?.recent?.length || 0);
+    if (more > 0) {
+      const all = el("button", "all projects", `Show ${more} more`);
+      all.type = "button";
+      all.addEventListener("click", guard(async () => {
+        all.disabled = true;
+        view.recentShown = (view.overview?.recent?.length || 0) + 60;
+        await loadOverview();
+      }));
+      recentList.append(all);
+    }
+  } else {
+    if (!none) appendSessions(conversations, loose);
+    for (const p of projects) {
+      const open = !view.folded.has(p.path);
+      const box = el("section", "proj" + (open ? " open" : "") + (p.path === view.cwd ? " here" : ""));
+      box.append(projectHead(p, open));
+      if (open) appendSessions(box, p);
+      list.append(box);
+    }
+    if (!projects.length) list.append(el("div", "none", "No projects yet"));
+    const more = (view.overview?.projects_total || 0) - projects.length;
+    if (more > 0) {                                     // the projects past the first ones
+      const all = el("button", "all projects", `Show ${plural(more, "more project")}`);
+      all.type = "button";
+      all.addEventListener("click", guard(async () => {
+        all.disabled = true;
+        view.projectsShown = projects.length + 60;
+        await loadOverview();
+      }));
+      list.append(all);
+    }
   }
   drawActivity();
   drawTitle();
   markStuck();
 }
 
-// The sidebar's three headings stay in sight: one whose list is above the fold stacks at the top, one whose list is
+// The sidebar's section headings stay in sight: one whose list is above the fold stacks at the top, one whose list is
 // below it at the bottom. Clicked there it scrolls to its list; in its place it folds the list away.
-const SECTIONS = ["pinned", "conversations", "projects"];
+const SECTIONS = ["pinned", "conversations", "projects", "recent"];
 function stackHeads() {
   const shown = SECTIONS.filter((id) => !$(id).hidden);
   for (const id of SECTIONS) {
@@ -3179,7 +3268,8 @@ function setupSection(id) {
 function drawActivity() {
   const ids = new Set();
   let busy = false;
-  for (const s of [...sessionGroups(view.overview).flatMap((g) => g.sessions), ...(view.overview?.pinned || [])]) {
+  for (const s of [...sessionGroups(view.overview).flatMap((g) => g.sessions),
+    ...(view.overview?.pinned || []), ...(view.overview?.recent || [])]) {
     if (s.busy || (s.id in seen && s.updated > seen[s.id] + 1)) ids.add(s.id);
     busy ||= Boolean(s.busy);
   }
@@ -5863,6 +5953,8 @@ $("attach").append(icon("plus"));
 $("new").prepend(icon("plus"));
 $("add-project").append(icon("plus"));
 $("new-conversation").append(icon("plus"));
+$("group-sessions").append(icon("listFilter"));
+$("group-recent").append(icon("listFilter"));
 for (const id of SECTIONS) setupSection(id);
 $("sessions").addEventListener("scroll", markStuck, { passive: true });
 new ResizeObserver(markStuck).observe($("sessions"));
@@ -6180,6 +6272,8 @@ const removeProject = guard(async (p) => {
 });
 $("add-project").addEventListener("click", () => addProject());
 $("new-conversation").addEventListener("click", newConversation);
+$("group-sessions").addEventListener("click", () => groupMenu($("group-sessions")));
+$("group-recent").addEventListener("click", () => groupMenu($("group-recent")));
 
 // Typing with nothing to type into (after clicking the conversation, say) writes in the message input, as chat apps
 // do. Not over a control that takes keys of its own, nor in a dialog.

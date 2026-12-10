@@ -298,3 +298,144 @@ def test_pinned_conversations_activity_and_sticky_section_headings(tmp_path, chr
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_group_sessions_by_recently_changed(tmp_path, chrome_page, isolated_home):
+    import datetime
+    import os
+    import time
+
+    proj_a = (tmp_path / "Alpha").resolve()
+    proj_b = (tmp_path / "Beta").resolve()
+    proj_a.mkdir()
+    proj_b.mkdir()
+    session.set_trust(proj_a, True)
+    session.set_trust(proj_b, True)
+    httpd, hub = server.make_server(proj_a, 0)
+    now = datetime.datetime.now()
+
+    def ts(days_ago, hour=12):
+        day = (now - datetime.timedelta(days=days_ago)).date()
+        if days_ago == 0:
+            return time.time() - 60
+        return datetime.datetime(day.year, day.month, day.day, hour, 0, 0).timestamp()
+
+    def make(cwd, title, updated, pinned=False):
+        c = hub.create(cwd)
+        session._atomic_write_json(c.dir / "messages.json", [{"time": updated, "text": title}])
+        meta_dir = c.dir / ".state"
+        meta_dir.mkdir(exist_ok=True)
+        meta = meta_dir / "meta.json"
+        session._atomic_write_json(meta, {"turn": 1})
+        os.utime(meta, (updated, updated))
+        data = json.loads((c.dir / "session.json").read_text(encoding="utf-8"))
+        data["title"] = title
+        if pinned:
+            data["pinned"] = True
+        session._atomic_write_json(c.dir / "session.json", data)
+        return c.dir.name
+
+    s_today = make(proj_a, "Today work", ts(0), pinned=True)
+    s_yesterday = make(proj_b, "Yesterday fix", ts(1))
+    s_week = make(None, "Week notes", ts(3))
+    s_month = make(proj_a, "Month refactor", ts(14))
+    s_older = make(None, "Older archive", ts(45))
+
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        page = chrome_page
+        page.set_viewport(1280, 900)
+        url = server.address(httpd, hub)
+        page.navigate(url)
+        page.wait_for("Boolean(view.overview) && !$('projects').hidden && $('recent').hidden")
+
+        # Open group menu from Projects heading and switch to Recently changed
+        page.eval("$('group-sessions').click()")
+        page.wait_for("Boolean(document.querySelector('.pop'))")
+        menu_items = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+        assert menu_items == ["✓ By project", "Recently changed"]
+        page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === 'Recently changed')"
+                  ".click()")
+        page.wait_for("!$('recent').hidden && $('projects').hidden && $('conversations').hidden")
+        assert not page.eval("$('pinned').hidden")
+        assert page.eval("JSON.parse(localStorage.getItem('groupBy'))") == "recent"
+
+        groups = page.eval("""[...document.querySelectorAll('#recent .recent-group')].map(g => ({
+            head: g.querySelector('.recent-head').textContent,
+            rows: [...g.querySelectorAll('.row')].map(r => [r.querySelector('.name').textContent,
+                                                            r.querySelector('.meta').textContent]),
+        }))""")
+        assert groups == [
+            {"head": "Today", "rows": [["Today work", "Alpha"]]},
+            {"head": "Yesterday", "rows": [["Yesterday fix", "Beta"]]},
+            {"head": "Previous 7 days", "rows": [["Week notes", "No project"]]},
+            {"head": "Previous 30 days", "rows": [["Month refactor", "Alpha"]]},
+            {"head": "Older", "rows": [["Older archive", "No project"]]},
+        ]
+
+        # A busy session floats to the top of Today even if its previous updated time was older
+        page.eval(f"view.overview.recent.find(r => r.id === {s_older!r}).busy = true; drawSessions()")
+        today_rows = page.eval("[...document.querySelectorAll('#recent .recent-group')[0].querySelectorAll('.row')]"
+                               ".map(r => r.querySelector('.name').textContent)")
+        assert today_rows == ["Older archive", "Today work"]
+        page.eval(f"view.overview.recent.find(r => r.id === {s_older!r}).busy = false; drawSessions()")
+
+        # Clicking a row in Recently changed opens that session
+        page.eval("[...document.querySelectorAll('#recent .row')].find(r => "
+                  "r.querySelector('.name').textContent === 'Yesterday fix').click()")
+        page.wait_for(f"view.session === {s_yesterday!r} && Boolean(document.querySelector('#recent .row.current'))")
+
+        # Sidebar filter hides Recently changed and restores it when cleared
+        page.eval("search(true); $('find').value = 'Week'; $('find').dispatchEvent(new Event('input'))")
+        page.wait_for("$('recent').hidden && !$('session-search').hidden")
+        page.eval("search(false)")
+        page.wait_for("!$('recent').hidden && $('session-search').hidden")
+
+        # Preference persists across page reload
+        page.navigate(url)
+        page.wait_for("Boolean(view.overview) && !$('recent').hidden && $('projects').hidden")
+        assert [g["head"] for g in page.eval(
+            "[...document.querySelectorAll('#recent .recent-group')].map(g => "
+            "({head: g.querySelector('.recent-head').textContent}))"
+        )] == ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"]
+
+        # Translations cover headings, buckets, and menu items in Chinese
+        page.eval("freehandLanguage('zh')")
+        assert page.eval("$('recent-heading').textContent") == "最近更新"
+        assert page.eval("[...document.querySelectorAll('#recent .recent-head')].map(e => e.textContent)") == [
+            "今天", "昨天", "过去 7 天", "过去 30 天", "更早"]
+        page.eval("$('group-recent').click()")
+        page.wait_for("Boolean(document.querySelector('.pop'))")
+        page.eval("freehandLanguage('zh')")
+        assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [
+            "按项目", "✓ 最近更新"]
+        page.eval("closeMenus(); freehandLanguage('en')")
+
+        # Pagination ("Show N more") requests more recent sessions from /api/state
+        page.eval("view.overview.recent_total = view.overview.recent.length + 2; drawSessions()")
+        assert page.eval("document.querySelector('#recent .all').textContent") == "Show 2 more"
+        page.eval("document.querySelector('#recent .all').click()")
+        page.wait_for("view.recentShown > 0 && !document.querySelector('#recent .all')")
+
+        # Empty state
+        page.eval("view.overview = {...view.overview, recent: [], recent_total: 0, pinned: []}; drawSessions()")
+        assert page.eval("document.querySelector('#recent .none').textContent") == "No sessions yet"
+
+        # Switch back to By project via #group-recent menu and toggle via Quick switcher
+        page.eval("$('group-recent').click()")
+        page.wait_for("Boolean(document.querySelector('.pop'))")
+        page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === 'By project').click()")
+        page.wait_for("$('recent').hidden && !$('projects').hidden")
+        assert page.eval("JSON.parse(localStorage.getItem('groupBy'))") == "project"
+
+        page.eval("$('quick').click()")
+        page.wait_for("Boolean(document.querySelector('.palette-search'))")
+        page.eval("[...document.querySelectorAll('.palette-option')]"
+                  ".find(b => b.querySelector('.name').textContent === 'Group sessions by recently changed').click()")
+        page.wait_for("!$('recent').hidden && $('projects').hidden")
+        assert s_today and s_week and s_month
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

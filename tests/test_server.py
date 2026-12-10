@@ -1357,3 +1357,57 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
     assert not c.queued and not c.deferred
+
+
+def test_overview_recent_orders_by_updated_respects_hidden_archived_and_pagination(tmp_path, isolated_home):
+    import os
+    proj_a = (tmp_path / "work" / "app").resolve()
+    proj_b = (tmp_path / "personal" / "app").resolve()
+    proj_hidden = (tmp_path / "hidden_proj").resolve()
+    for p in (proj_a, proj_b, proj_hidden):
+        p.mkdir(parents=True)
+        session.set_trust(p, True)
+    client = Client(proj_a)
+    try:
+        hub = client.hub
+        now = time.time()
+
+        def make(cwd, title, asked, updated, archived=False):
+            c = hub.create(cwd)
+            session._atomic_write_json(c.dir / "messages.json", [{"time": asked, "text": title}])
+            meta_dir = c.dir / ".state"
+            meta_dir.mkdir(exist_ok=True)
+            meta = meta_dir / "meta.json"
+            session._atomic_write_json(meta, {"turn": 1})
+            os.utime(meta, (updated, updated))
+            data = json.loads((c.dir / "session.json").read_text(encoding="utf-8"))
+            data["title"] = title
+            if archived:
+                data["archived"] = True
+            session._atomic_write_json(c.dir / "session.json", data)
+            return c.dir.name
+
+        # s_old_asked has an older asked time than s_new_asked, but a newer updated time
+        s_old_asked = make(proj_a, "Updated most recently", now - 300, now - 10)
+        s_new_asked = make(proj_b, "Asked later but updated earlier", now - 60, now - 200)
+        s_loose = make(None, "Loose chat", now - 120, now - 100)
+        make(proj_a, "Archived item", now - 5, now - 5, archived=True)
+        s_hidden = make(proj_hidden, "Hidden project item", now - 1, now - 1)
+        hub.list_project(str(proj_hidden), False)
+
+        status, state = client.request("/api/state")
+        assert status == 200
+        assert state["recent_total"] == 3
+        assert [(r["id"], r["project"]) for r in state["recent"]] == [
+            (s_old_asked, "work/app"),
+            (s_loose, "No project"),
+            (s_new_asked, "personal/app"),
+        ]
+        assert s_hidden not in [r["id"] for r in state["recent"]]
+
+        status, paged = client.request("/api/state?recent=2")
+        assert status == 200
+        assert paged["recent_total"] == 3
+        assert [r["id"] for r in paged["recent"]] == [s_old_asked, s_loose]
+    finally:
+        client.close()

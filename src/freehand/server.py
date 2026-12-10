@@ -437,10 +437,11 @@ class Hub:
         return [{"path": p["path"], "name": p["name"], "count": p["count"]}
                 for p in self.projects(cwd, limit=10**6) if needle in p["name"].lower() and not p["missing"]][:10]
 
-    def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = ()) -> dict[str, Any]:
+    def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (),
+                 recent_limit: int = MAX_LISTED) -> dict[str, Any]:
         found = self.listed_sessions()
         projects = self.projects(cwd, limit=10**6, every=every, found=found)
-        listed = {p["path"] for p in projects}           # a project taken off the sidebar takes its pins with it
+        listed = {p["path"]: p["name"] for p in projects}  # hidden projects drop their pins and recent rows too
         loose = [s for s in found if s.get("interactive") and session.project_path(s) is None]
         archived = sum(bool(s.get("archived")) for s in loose)
         loose = sorted((self.row(s) for s in loose if not s.get("archived")), key=lambda r: not r["pinned"])
@@ -450,6 +451,20 @@ class Hub:
         # every pinned conversation, from any project or none, also above both lists: newest first, as found is
         pinned = [self.row(s) for s in found if s.get("interactive") and s.get("pinned") and not s.get("archived")
                   and (session.project_path(s) is None or session.project_path(s) in listed)]
+        # every active conversation across listed projects and no-project, ordered by last change for date grouping
+        recent_all = []
+        for s in found:
+            if not s.get("interactive") or s.get("archived"):
+                continue
+            folder = session.project_path(s)
+            if folder is not None and folder not in listed:
+                continue
+            row = self.row(s)
+            if folder in listed:
+                row["project"] = listed[folder]
+            recent_all.append(row)
+        recent_all.sort(key=lambda r: (r["updated"], r["asked"]), reverse=True)
+        recent_total, recent = len(recent_all), recent_all[:max(recent_limit, 1)]
         total, projects = len(projects), projects[:max(limit, 1)]
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
         settings = session.load_settings()
@@ -461,6 +476,7 @@ class Hub:
                 "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
                 "connection": fresh.get("connection_id") or "current",
                 "projects": projects, "projects_total": total, "pinned": pinned,
+                "recent": recent, "recent_total": recent_total,
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",
@@ -922,10 +938,11 @@ class Handler(BaseHTTPRequestHandler):
                        "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
         elif parts == ["api", "state"]:
             limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
+            recent_limit = int(query["recent"]) if str(query.get("recent") or "").isdigit() else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
             if query.get("all_no_project") == "1":
                 every.append(None)
-            self.json(hub.overview(hub.location(query), limit, every))
+            self.json(hub.overview(hub.location(query), limit, every, recent_limit))
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
             cid = query.get("connection")
             if cid:                                   # another saved connection's models, grouped in the picker
