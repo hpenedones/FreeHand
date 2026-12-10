@@ -142,13 +142,16 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .find input { width: 100%; background: var(--raised); border: 1px solid var(--hair); padding: 5px 10px;
               font-size: 13px; border-radius: 8px; }
 .find input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
-.primary-nav { display: flex; flex-direction: column; gap: 3px; margin-bottom: 16px; }
-.new, .nav-action { display: flex; align-items: center; gap: 10px; padding: 9px 10px; text-align: left;
-  border-radius: 8px; font-size: 13px; color: var(--soft); min-height: 36px; }
-.new { font-weight: 500; background: var(--press); color: var(--ink); }
+.primary-nav { display: flex; flex-direction: row; align-items: center; gap: 4px; margin-bottom: 10px; }
+.new, .nav-action { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; text-align: left;
+  border-radius: 8px; font-size: 13px; color: var(--soft); min-height: 32px; }
+.new { flex: 1; min-width: 0; font-weight: 500; background: var(--press); color: var(--ink); }
+.new > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-action { flex: none; justify-content: center; }
+.primary-nav #quick > span, .primary-nav #inbox > span:not(.badge) { display: none; }
 .new:hover, .nav-action:hover, .nav-action[aria-current="page"] { background: var(--hover); color: var(--ink); }
-.primary-nav kbd { margin-left: auto; color: var(--faint); font-size: 11px; }
-.primary-nav .i { width: 16px; height: 16px; color: var(--muted); }
+.primary-nav kbd { display: none; }
+.primary-nav .i { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .nav-action .badge { margin-left: auto; min-width: 18px; padding: 1px 6px; border-radius: 9px; font-size: 11px;
   text-align: center; background: var(--press); color: var(--ink); font-variant-numeric: tabular-nums; }
 .nav-action .badge[hidden] { display: none; }

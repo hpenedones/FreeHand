@@ -4,6 +4,13 @@
    A click or a key cuts it short. */
 (function splash() {
   "use strict";
+  // Off by default; turn on in Settings -> Appearance -> Startup animation.
+  try {
+    const prefs = JSON.parse(localStorage.getItem("freehand.appearance") || "{}");
+    if (prefs.splash !== true) return;
+  } catch {
+    return;
+  }
   const KEY = "freehand.splashed";
   try {
     if (sessionStorage.getItem(KEY)) return;

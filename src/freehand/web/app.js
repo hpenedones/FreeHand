@@ -363,7 +363,18 @@ window.addEventListener("unhandledrejection", (event) => {
 
 async function copy(text, said = "copied", button = null) {
   try {
-    await navigator.clipboard.writeText(text);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      if (!ok) throw new Error("copy failed");
+    }
     if (button) {
       if (!button._copyOriginal) button._copyOriginal = [button.innerHTML, button.title,
                                                         button.getAttribute("aria-label")];
@@ -1345,8 +1356,8 @@ function quoteInPrompt(text) {
 function selectionMenu(x, y, text) {
   const anchor = {
     getBoundingClientRect: () => ({ left: x, right: x + 1, top: y, bottom: y + 1, width: 1, height: 1 }),
-    setAttribute() {}, removeAttribute() {}, dataset: {}, classList: { add() {}, remove() {} },
-    isConnected: false, focus() {},
+    contains: () => false, setAttribute() {}, removeAttribute() {}, dataset: {},
+    classList: { add() {}, remove() {} }, isConnected: false, focus() {},
   };
   const pop = popMenu(anchor, [
     ["Quote in prompt", () => quoteInPrompt(text)],
@@ -4566,10 +4577,13 @@ async function send(mode = "steer") {
   view.sending = true;
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
-  const giveBack = () => { input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); };
+  const giveBack = () => {
+    input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); keepDraft();
+  };
   input.value = "";
   view.images = [];
   view.files = [];
+  keepDraft();
   drawThumbs();
   grow();
   try {

@@ -433,3 +433,41 @@ def test_large_history_is_windowed_and_expands_on_click(daily):
     daily.eval("log.querySelector('.history-more').click()")
     assert daily.eval("!log.querySelector('.history-more')")
     assert daily.eval("log.querySelectorAll('.you').length") == 120
+
+
+def test_quote_menu_closes_on_outside_click_and_send_clears_draft_images(daily):
+    import json
+    sample = "Selectable line"
+    daily.eval(f"show({{type:'assistant', text:{json.dumps(sample)}, n:0}});")
+    daily.eval("""(() => {
+        const p = log.querySelector('.say p');
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const box = p.getBoundingClientRect();
+        p.dispatchEvent(new MouseEvent('contextmenu', {
+            bubbles: true, cancelable: true, clientX: box.left + 10, clientY: box.top + 5,
+        }));
+    })()""")
+    daily.wait_for("Boolean(document.querySelector('.pop.quote-menu'))")
+    daily.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}))")
+    daily.wait_for("!document.querySelector('.pop.quote-menu')")
+    assert not daily.exceptions
+
+    # Compact 1-row primary-nav: #new, #quick, and #inbox share the same vertical row
+    tops = daily.eval("[['new','quick','inbox'].map(id => Math.round($(id).getBoundingClientRect().top))][0]")
+    assert max(tops) - min(tops) <= 4, f"primary-nav buttons not on one row: {tops}"
+
+    # Sending a message with an image clears persisted draftImages
+    daily.eval("""(() => {
+        const orig = api;
+        api = (path, body) => path.endsWith('/message') ? Promise.resolve({result: 'started'}) : orig(path, body);
+        view.images = [{name: 'shot.png', data: 'data:image/png;base64,AA==', url: 'data:image/png;base64,AA=='}];
+        keepDraft();
+        input.value = 'hi';
+        document.getElementById('composer').requestSubmit();
+    })()""")
+    daily.wait_for("!view.sending")
+    assert daily.eval("!(draftKey() in JSON.parse(localStorage.getItem('freehand.draftImages') || '{}'))")
