@@ -205,7 +205,7 @@
         "Queue one or more line comments, then send them all to the prompt together.",
         "可添加多条行级评论，然后一次性发送到输入框。"));
       if (!note) return;
-      if (window.freehandReview) {
+      if (window.freehandReview && view.drawer === "changes") {
         const count = window.freehandReview.add(path, lines, quote, note);
         toast(tr(`Added to review (${count})`, `已加入评审（${count}）`),
           [tr("Send all", "全部发送"), () => window.freehandReview.sendAll()]);
