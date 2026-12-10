@@ -1154,6 +1154,10 @@ const ENDINGS = {
   stopped_max_turns: "Stopped at the limit of model calls for one turn.",
   stopped_max_cost: "Stopped at this session's cost limit.",
 };
+const RESUMABLE_STATUSES = new Set([
+  "error", "failed", "interrupted", "stopped_usage_limit", "stopped_max_turns", "stopped_max_cost",
+]);
+const RESUME_TEXT = "Continue from where you left off.";
 
 function filesChip(ev) {
   const added = ev.files.reduce((n, f) => n + (f.added || 0), 0);
@@ -1867,11 +1871,19 @@ function showEvent(ev) {
     case "flags":                                     // pinned or archived in another tab
       setState(ev.state);
       break;
-    case "interrupt":
+    case "interrupt": {
       closeBlocks();
       endGroup();
-      add(el("div", "receipt", "Stopped"));
+      const receipt = add(el("div", "receipt", "Stopped"));
+      const actions = el("span", "again");
+      const resume = el("button", "link resume", "Resume");
+      resume.type = "button";
+      resume.title = "Continue this session from where it left off";
+      resume.addEventListener("click", () => resumeSession());
+      actions.append(resume);
+      receipt.append(actions);
       break;
+    }
     case "stopping":
       setStopping(true);
       break;
@@ -1914,13 +1926,26 @@ function showEvent(ev) {
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
         const receipt = add(withLinks(el("div", "receipt " + (ev.status === "interrupted" ? "" : "err")), text));
-        if (ev.status === "error" && view.asked) {      // as ChatGPT has it: the same message once more
-          const again = el("button", "link again", "Try again");
-          again.type = "button";
-          again.title = "Rewind the conversation to before your last message and send it again";
-          const { n, text: asked } = view.asked;
-          again.addEventListener("click", () => tryAgain(n, asked));
-          receipt.append(again);
+        const canResume = RESUMABLE_STATUSES.has(ev.status);
+        const canTryAgain = ev.status === "error" && Boolean(view.asked);
+        if (canResume || canTryAgain) {
+          const actions = el("span", "again");
+          if (canResume) {
+            const resume = el("button", "link resume", "Resume");
+            resume.type = "button";
+            resume.title = "Continue this session from where it left off";
+            resume.addEventListener("click", () => resumeSession());
+            actions.append(resume);
+          }
+          if (canTryAgain) {                            // as ChatGPT has it: the same message once more
+            const again = el("button", "link try-again", "Try again");
+            again.type = "button";
+            again.title = "Rewind the conversation to before your last message and send it again";
+            const { n, text: asked } = view.asked;
+            again.addEventListener("click", () => tryAgain(n, asked));
+            actions.append(again);
+          }
+          receipt.append(actions);
         }
       }
       if (ev.not_sent && ev.not_sent.length) {
@@ -5475,6 +5500,20 @@ function putBack(id) {
     } catch (error) { toast(error.message); }
   };
 }
+
+// "Resume": keep the work done so far and nudge the session to continue from where it stopped.
+const resumeSession = guard(async () => {
+  if (!view.session) return;
+  if (view.state && atWork(view.state)) { toast("this waits until the model is done"); return; }
+  const id = view.session, load = sessionLoad;
+  const current = () => view.session === id && sessionLoad === load;
+  const sentState = view.state;
+  await api(at("message"), { text: RESUME_TEXT });
+  if (!current()) return;
+  view.turnStart = Date.now();
+  if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
+  input.focus();
+});
 
 // "Try again": the conversation back to before the person's message *n*, and *text* sent in its place with the
 // message's images. Not sent, the words and images go to the input.

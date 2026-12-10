@@ -111,8 +111,9 @@
    has got in the middle, its clock on the right and a stop under it while the row is pointed at; rows parted by
    hairlines, nothing boxed */
 .act-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.act-bar .act-all { margin-left: auto; font-size: 12px; padding: 3px 10px; }
-.act-bar .act-all[hidden] { display: none; }
+.act-bar-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.act-bar .act-all, .act-bar .act-resume-all { font-size: 12px; padding: 3px 10px; }
+.act-bar .act-all[hidden], .act-bar .act-resume-all[hidden] { display: none; }
 .workbench .act-tabs { padding: 3px; border-radius: 999px; background: var(--fill); }
 .workbench .act-tabs .btn { height: 26px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; }
 .act-tabs .count { margin-left: 6px; min-width: 16px; padding: 0 5px; border-radius: 999px; font-size: 10.5px;
@@ -158,17 +159,21 @@
   white-space: nowrap; font-variant-numeric: tabular-nums; }
 .act-side:empty { display: none; }
 .act-clock { font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
-.act-actions { grid-area: actions; display: flex; justify-content: flex-end; align-self: end; }
+.act-actions { grid-area: actions; display: flex; gap: 6px; justify-content: flex-end; align-self: end; }
 .act-actions:empty { display: none; }
 .act-actions .btn { font-size: 12px; padding: 3px 10px; }
 /* square with rounded corners, as the message box's stop is */
-.act-stop, .act-review { width: 26px; height: 26px; border-radius: 8px; color: var(--muted); background: var(--fill); }
+.act-stop, .act-review, .act-resume { width: 26px; height: 26px; border-radius: 8px;
+  color: var(--muted); background: var(--fill); }
 .act-stop .i { width: 12px; height: 12px; fill: currentColor; }
-.act-review .i { width: 14px; height: 14px; }
+.act-review .i, .act-resume .i { width: 14px; height: 14px; }
+.act-resume .i { fill: currentColor; }
+.act-resume:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .act-review:hover { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .act-stop:hover { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
-.act-card:not(:hover, :focus-within) :is(.act-review, .act-stop:not(:disabled)) { opacity: 0; }
-.act-stop:disabled { opacity: .6; }
+.act-card:not(:hover, :focus-within) :is(.act-review, .act-resume:not(:disabled),
+  .act-stop:not(:disabled)) { opacity: 0; }
+.act-stop:disabled, .act-resume:disabled { opacity: .6; }
 .act-card .act-empty { grid-column: 1 / -1; }
 
 /* Keep the provenance beside the editable limits, including on narrow settings pages. */

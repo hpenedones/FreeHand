@@ -557,6 +557,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .note .link:hover, .receipt .link:hover { color: var(--violet); }
 .receipt .link { border: 0; background: none; padding: 0; font: inherit; color: var(--muted); cursor: pointer;
                  text-decoration: underline; text-underline-offset: 2px; }
+.receipt .again { display: inline-flex; gap: 10px; align-items: center; }
 .working { display: flex; align-items: baseline; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--faint);
            font-variant-numeric: tabular-nums; }
 /* what is under way: a light passes over the words, then rests */

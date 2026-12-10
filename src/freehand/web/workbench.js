@@ -857,13 +857,17 @@
       // running, a button pressed keeps its state, and a card that leaves the tab folds away instead of vanishing.
       let filter = "running", first = true, items = [];
       const cards = new Map(), list = el("div", "act-list"), tabs = el("div", "wb-tabs act-tabs");
-      const bar = el("div", "act-bar"), all = el("button", "btn act-all", tr("Mark all reviewed", "全部标为已查看"));
+      const bar = el("div", "act-bar"), barActions = el("div", "act-bar-actions");
+      const resumeAll = el("button", "btn act-resume-all", tr("Resume all", "全部继续"));
+      const all = el("button", "btn act-all", tr("Mark all reviewed", "全部标为已查看"));
+      resumeAll.type = "button";
       all.type = "button";
-      bar.append(tabs, all);
+      barActions.append(resumeAll, all);
+      bar.append(tabs, barActions);
       body.replaceChildren(bar, list);
       const reviewedAt = (s) => (s.id in seen ? seen[s.id] : s.seen || 0);
       const unread = (s) => !s.busy && s.updated > reviewedAt(s) + 1;
-      const failed = (s) => !s.busy && ["error", "failed", "interrupted"].includes(s.status);
+      const failed = (s) => !s.busy && RESUMABLE_STATUSES.has(s.status);
       // failed ones wait here until looked at, as the unread do: reviewed, they leave, and All still lists them
       const tests = { running: (s) => s.busy, failed: (s) => failed(s) && unread(s), unread, all: () => true };
       const ago = (ts) => {
@@ -882,8 +886,11 @@
         : { thinking: tr("Working", "工作中"), writing: tr("Writing a reply", "正在写回复"),
           retrying: tr("Retrying…", "正在重试…"), compacting: tr("Compacting the context…", "正在压缩上下文…"),
           tool: tr(`Using ${d.text}…`, `正在使用 ${d.text}…`) }[d.kind] || d.text || tr("Working…", "运行中…");
-      const statusText = (s) => ({ replied: tr("Done", "已完成"), error: tr("Failed", "失败"),
-        failed: tr("Failed", "失败"), interrupted: tr("Interrupted", "已中断") })[s.status]
+      const statusText = (s) => ({ replied: tr("Done", "已完成"), done: tr("Done", "已完成"),
+        error: tr("Failed", "失败"), failed: tr("Failed", "失败"), interrupted: tr("Interrupted", "已中断"),
+        stopped_usage_limit: tr("Usage limit", "达到用量上限"),
+        stopped_max_turns: tr("Turn limit", "达到轮次上限"),
+        stopped_max_cost: tr("Cost limit", "达到费用上限") })[s.status]
         || (s.status ? s.status.replace(/_/g, " ") : tr("Idle", "空闲"));
       const leave = (card) => {                       // fold away, then go; the list says so when it is empty
         if (card.classList.contains("leaving")) return;
@@ -946,14 +953,37 @@
               await api(`/api/sessions/${s.id}/interrupt`, {});
             }));
             actions.append(stop);
-          } else if (kind !== "idle") {
-            const done = el("button", "icon act-review");
-            done.type = "button";
-            done.title = tr("Mark reviewed", "标为已查看");
-            done.setAttribute("aria-label", done.title);
-            done.append(icon("check"));
-            done.addEventListener("click", () => review([s.id]));
-            actions.append(done);
+          } else {
+            if (failed(s)) {
+              const resume = el("button", "icon act-resume");
+              resume.type = "button";
+              resume.title = tr("Resume", "继续");
+              resume.setAttribute("aria-label", resume.title);
+              resume.append(icon("play"));
+              resume.addEventListener("click", guard(async () => {
+                resume.disabled = true;
+                resume.title = tr("Resuming…", "正在继续…");
+                try {
+                  await api(`/api/sessions/${s.id}/message`, { text: RESUME_TEXT });
+                  toast(tr("Resumed session", "已继续会话"));
+                  await load();
+                } catch (err) {
+                  resume.disabled = false;
+                  resume.title = tr("Resume", "继续");
+                  throw err;
+                }
+              }));
+              actions.append(resume);
+            }
+            if (kind !== "idle") {
+              const done = el("button", "icon act-review");
+              done.type = "button";
+              done.title = tr("Mark reviewed", "标为已查看");
+              done.setAttribute("aria-label", done.title);
+              done.append(icon("check"));
+              done.addEventListener("click", () => review([s.id]));
+              actions.append(done);
+            }
           }
         }
         title.textContent = s.title || tr("(no title)", "（无标题）");
@@ -990,6 +1020,8 @@
         const none = !list.querySelector(".act-card:not(.leaving)"), shown = list.querySelector(".act-empty");
         if (none && !shown) { const e = empty(); e.classList.add("act-empty"); list.append(e); }
         if (!none && shown) shown.remove();
+        const resumable = items.filter((s) => tests[filter](s) && failed(s));
+        resumeAll.hidden = !(filter === "failed" || filter === "unread") || !resumable.length;
         all.hidden = !(filter === "failed" || filter === "unread") || none;
       };
       const drawTabs = () => {
@@ -1037,6 +1069,28 @@
         });
         tabs.append(tab);
       }
+      resumeAll.addEventListener("click", guard(async () => {
+        const targets = items.filter((s) => tests[filter](s) && failed(s));
+        if (!targets.length) return;
+        resumeAll.disabled = true;
+        try {
+          const results = await Promise.allSettled(
+            targets.map((s) => api(`/api/sessions/${s.id}/message`, { text: RESUME_TEXT })),
+          );
+          const ok = results.filter((r) => r.status === "fulfilled").length;
+          if (!ok) {
+            const firstErr = results.find((r) => r.status === "rejected");
+            throw firstErr?.reason || new Error(tr("Could not resume sessions.", "无法继续会话。"));
+          }
+          toast(ok === targets.length
+            ? (ok === 1 ? tr("Resumed 1 session", "已继续 1 个会话")
+              : tr(`Resumed ${ok} sessions`, `已继续 ${ok} 个会话`))
+            : tr(`Resumed ${ok} of ${targets.length} sessions`, `已继续 ${ok} / ${targets.length} 个会话`));
+          await load();
+        } finally {
+          resumeAll.disabled = false;
+        }
+      }));
       all.addEventListener("click", () => review(items.filter(tests[filter]).map((s) => s.id)));
       await load();
       if (!active(body)) return;
