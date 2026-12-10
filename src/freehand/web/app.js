@@ -5418,6 +5418,89 @@ async function revertFiles(paths) {
   showChanges(null, null, true);
 }
 
+const reviewQueues = new Map();
+let reviewSeq = 0;
+
+function reviewList(sid = view.session) {
+  return (sid && reviewQueues.get(sid)) || [];
+}
+
+function addReviewComment(path, line, quote, note) {
+  const sid = view.session;
+  if (!sid || !note) return 0;
+  const list = reviewQueues.get(sid) || [];
+  list.push({ id: ++reviewSeq, path, line: String(line || ""), quote: String(quote || "").trim(), note: note.trim() });
+  reviewQueues.set(sid, list);
+  if (view.drawer === "changes" && diffData) drawChanges(true);
+  return list.length;
+}
+
+function removeReviewComment(id) {
+  const sid = view.session;
+  if (!sid) return;
+  const list = (reviewQueues.get(sid) || []).filter((c) => c.id !== id);
+  if (list.length) reviewQueues.set(sid, list); else reviewQueues.delete(sid);
+  if (view.drawer === "changes" && diffData) drawChanges(true);
+}
+
+function sendReviewComments() {
+  const sid = view.session;
+  const list = reviewList(sid);
+  if (!list.length) return;
+  const blocks = list.map((c, i) => {
+    const loc = c.line ? `${c.path}:${c.line}` : c.path;
+    const quoted = c.quote ? `\n${c.quote.split("\n").map((l) => `   > ${l}`).join("\n")}` : "";
+    return `${i + 1}. \`${loc}\`${quoted}\n   ${c.note}`;
+  });
+  const text = `Please address these review comments:\n\n${blocks.join("\n\n")}\n`;
+  const cur = input.value;
+  const sep = cur && !cur.endsWith("\n") ? "\n\n" : cur && !cur.endsWith("\n\n") ? "\n" : "";
+  setInput(cur + sep + text);
+  reviewQueues.delete(sid);
+  if (view.drawer === "changes" && diffData) drawChanges(true);
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  toast(`Added ${plural(list.length, "review comment")} to prompt`);
+}
+
+window.freehandReview = {
+  add: addReviewComment, list: reviewList, sendAll: sendReviewComments,
+  clear: () => { if (view.session) reviewQueues.delete(view.session); if (view.drawer === "changes" && diffData) drawChanges(true); },
+};
+
+function renderReviewBar() {
+  const list = reviewList();
+  if (!list.length) return null;
+  const box = el("div", "review-queue");
+  const head = el("div", "review-queue-head");
+  head.append(el("span", "review-queue-count", plural(list.length, "review comment")));
+  const actions = el("span", "review-queue-actions");
+  const send = el("button", "btn ink review-send-all", "Send all to prompt");
+  send.type = "button";
+  send.addEventListener("click", sendReviewComments);
+  const clear = el("button", "quiet review-clear", "Clear");
+  clear.type = "button";
+  clear.addEventListener("click", () => window.freehandReview.clear());
+  actions.append(send, clear);
+  head.append(actions);
+  const items = el("div", "review-queue-list");
+  for (const c of list) {
+    const row = el("div", "review-queue-item");
+    const loc = el("code", "review-loc", c.line ? `${c.path}:${c.line}` : c.path);
+    const note = el("span", "review-note", c.note);
+    const rm = el("button", "icon review-rm");
+    rm.type = "button";
+    rm.title = "Remove comment";
+    rm.setAttribute("aria-label", "Remove comment");
+    rm.append(icon("close"));
+    rm.addEventListener("click", () => removeReviewComment(c.id));
+    row.append(loc, note, rm);
+    items.append(row);
+  }
+  box.append(head, items);
+  return box;
+}
+
 function drawChanges(preserve = true) {
   const { data, commit, key } = diffData;
   const pane = $("drawer-body"), scroll = preserve ? pane.scrollTop : 0;
@@ -5448,6 +5531,8 @@ function drawChanges(preserve = true) {
     bar.append(tabs);
     body.push(bar);
   }
+  const reviewBar = renderReviewBar();
+  if (reviewBar) body.push(reviewBar);
   if (data.off) body.push(panelEmpty("pencil", "Changes are not tracked here", data.off));
   else if (!data.files.length) body.push(panelEmpty("pencil", commit ? "Nothing changed" : "No changes yet",
     isBranch ? `No file has changed on ${data.branch || "this branch"} compared with ${baseName || "HEAD"}.`

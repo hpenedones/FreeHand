@@ -1889,3 +1889,16 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .code-bar, .file-more, .say .copy-all, .say .foot, .you .acts { user-select: none; }
 
 .history-more { display: block; margin: 0 auto 14px; font-size: 12px; color: var(--muted); }
+
+.review-queue { background: var(--fill); border: 1px solid var(--hair); border-radius: 10px;
+  padding: 8px 10px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
+.review-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.review-queue-count { font-size: 12px; font-weight: 600; color: var(--ink); }
+.review-queue-actions { display: flex; align-items: center; gap: 6px; }
+.review-queue-actions .btn { font-size: 12px; padding: 3px 10px; }
+.review-queue-list { display: flex; flex-direction: column; gap: 4px; }
+.review-queue-item { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--soft); }
+.review-loc { font-size: 11px; color: var(--accent); flex: none; }
+.review-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-rm { width: 20px; height: 20px; flex: none; color: var(--faint); }
+.review-rm:hover { color: var(--ink); }

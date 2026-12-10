@@ -573,3 +573,27 @@ def test_parent_row_shows_child_status_rollup_and_resumes_failed_children(chrome
         assert not page.exceptions
     finally:
         client.hub.controller(c1).busy = False
+
+
+def test_diff_review_queue_batches_multiple_comments_into_prompt(chrome_page, client):
+    sid = create(client, True)
+    c = client.hub.controller(sid)
+    (c.cwd / "demo.py").write_text("a = 1\nb = 2\n")
+    c.snaps.checkpoint("before")
+    (c.cwd / "demo.py").write_text("a = 10\nb = 20\n")
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("void showChanges()")
+    page.wait_for("Boolean(document.querySelector('#drawer-body .d-file'))")
+    page.eval("""(() => {
+        window.freehandReview.add('demo.py', '1', 'a = 10', 'Use a constant');
+        window.freehandReview.add('demo.py', '2', 'b = 20', 'Add a docstring');
+    })()""")
+    page.wait_for("document.querySelectorAll('.review-queue-item').length === 2")
+    assert "2 review comments" in page.eval("document.querySelector('.review-queue-count').textContent")
+    page.eval("document.querySelector('.review-send-all').click()")
+    page.wait_for("!document.querySelector('.review-queue')")
+    val = page.eval("input.value")
+    assert "1. `demo.py:1`" in val and "Use a constant" in val
+    assert "2. `demo.py:2`" in val and "Add a docstring" in val
+    assert not page.exceptions

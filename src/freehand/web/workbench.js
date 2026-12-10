@@ -201,10 +201,16 @@
   function feedback(path, lines = "", line = "") {
     guard(async () => {
       const quote = (line || window.getSelection()?.toString() || "").slice(0, 4000);
-      const note = await askText(tr("Review feedback", "评审反馈"), tr(
-        "Describe the change you want. It will be added to your draft, not sent automatically.",
-        "描述需要修改的内容。反馈会加入草稿，不会自动发送给模型。"));
+      const note = await askText(tr("Add review comment", "添加评审评论"), tr(
+        "Queue one or more line comments, then send them all to the prompt together.",
+        "可添加多条行级评论，然后一次性发送到输入框。"));
       if (!note) return;
+      if (window.freehandReview) {
+        const count = window.freehandReview.add(path, lines, quote, note);
+        toast(tr(`Added to review (${count})`, `已加入评审（${count}）`),
+          [tr("Send all", "全部发送"), () => window.freehandReview.sendAll()]);
+        return;
+      }
       const reference = `${path}${lines ? ":" + lines : ""}`;
       putInInput(`Review: ${reference}\n${quote ? "```\n" + quote + "\n```\n" : ""}${note}`);
       keepDraft(); saveDrafts(); input.focus();
