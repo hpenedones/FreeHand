@@ -5625,6 +5625,11 @@ async function openSettings(tab = null, adding = null) {
           restart: "Restart the local service to use next-question suggestions. Reloading the window only refreshes "
             + "the interface.",
         });
+        pane.append(card("Start new conversations in a worktree", "In a Git project, each new conversation gets a "
+          + "branch and folder of its own, so it works beside the others without touching your checkout. Choose "
+          + "Local under the message to work in the checkout instead. Off by default.",
+        toggle(v.worktree_default === true, (on) => set("worktree_default", on ? true : null),
+          "Start new conversations in a worktree")));
         const editors = el("select");
         for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
           ["zed", "Zed"]]) {

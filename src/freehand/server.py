@@ -74,7 +74,7 @@ PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", 
                  "skills", "login", "settings", "help", "pin", "archive")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
-            "next_question": (None, False, True)}
+            "next_question": (None, False, True), "worktree_default": (None, False, True)}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
@@ -467,7 +467,8 @@ class Hub:
                 # not set, the page shows thoughts as text (the terminal, short of room, shows their titles); the
                 # work of a turn is folded into one line either way
                 "show_thinking": settings.get("show_thinking") or "full",
-                "ready": self.ready(settings), "git": bool(cwd and session.git_root(cwd) is not None)}
+                "ready": self.ready(settings), "git": bool(cwd and session.git_root(cwd) is not None),
+                "worktree_default": settings.get("worktree_default") is True}
 
     def ready(self, settings: dict[str, Any]) -> bool:
         """Whether a new session would have something to sign its requests with."""
@@ -734,12 +735,16 @@ class Hub:
     def create(self, cwd: Path | None, worktree: Any = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
-        (code "needs_trust")."""
+        (code "needs_trust"). With the worktree_default setting, a session in a Git project gets a worktree of its own
+        on a new branch unless *worktree* is False (the person chose to work in the checkout itself)."""
         if self.workbench.config_problem():
             raise ApiError(409, "Fix the invalid configuration in Service health before starting a conversation.")
         if cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
+        if (worktree is None and cwd is not None and session.load_settings().get("worktree_default") is True
+                and session.git_root(cwd) is not None):
+            worktree = {"branch": f"freehand/{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"}
         if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
@@ -1140,7 +1145,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
             if (key not in SETTINGS or value not in SETTINGS[key]
-                    or (key in ("progress_updates", "next_question")
+                    or (key in ("progress_updates", "next_question", "worktree_default")
                         and value is not None and type(value) is not bool)):
                 raise ApiError(400, f"{key} cannot be set to that here.")
             if value is None:

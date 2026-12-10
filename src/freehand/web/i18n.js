@@ -468,6 +468,9 @@
       "密钥保存在 Freehand 目录的 auth.json 中，仅你的账户可读，保存后不会再显示。",
     "As text, as a title you can open, or not at all":
       "显示为文字、可展开的标题，或不显示",
+    "Start new conversations in a worktree": "新会话在工作树中开始",
+    "In a Git project, each new conversation gets a branch and folder of its own, so it works beside the others without touching your checkout. Choose Local under the message to work in the checkout instead. Off by default.":
+      "在 Git 项目中，每个新会话都有自己的分支和目录，可与其他会话并行而不影响当前检出。在消息下方选择“本地”可改为在当前检出中工作。默认关闭。",
     "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
     "When a reply is ready": "回复完成时",
     "A notification, while you are in another window or conversation": "当你在其他窗口或会话中时发送通知",

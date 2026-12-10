@@ -159,7 +159,14 @@ def test_settings_reads_as_a_preferences_window_of_grouped_rows(page):
     # a run of rows is one card: rounded at its two ends, square where two rows meet
     radii = page.eval("[...document.querySelectorAll('#dialog .pane > .card')].map(c => { "
                       "const s = getComputedStyle(c); return [s.borderTopLeftRadius, s.borderBottomLeftRadius]; })")
-    assert radii == [["16px", "0px"], ["0px", "0px"], ["0px", "16px"], ["16px", "16px"]]
+    assert radii == [["16px", "0px"], ["0px", "0px"], ["0px", "0px"], ["0px", "16px"], ["16px", "16px"]]
+    # new conversations in a worktree of their own: off until switched on, and kept in the settings
+    worktree = "[...document.querySelectorAll('#dialog .pane .card')].find(c => c.textContent.startsWith(" \
+        "'Start new conversations in a worktree')).querySelector('.switch')"
+    assert page.eval(f"{worktree}.getAttribute('aria-checked')") == "false"
+    page.eval(f"{worktree}.click()")
+    page.wait_for(f"{worktree}.getAttribute('aria-checked') === 'true'")
+    page.wait_for("view.overview.worktree_default === true")
     # on or off is a switch, as the system draws one
     assert page.eval("document.querySelector('#dialog .pane .switch').getAttribute('role')") == "switch"
     # the keys have their own page; a shortcut reads as the system writes it

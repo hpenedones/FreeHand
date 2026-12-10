@@ -282,19 +282,25 @@
   const branchChip = button("chip branch", "");
   branchChip.setAttribute("aria-haspopup", "dialog");
   $("attach").after(branchChip);
+  // With the worktree_default setting, a new conversation gets a worktree unless Local was chosen (nextWorktree false)
+  const autoWorktree = () => !view.session && view.nextWorktree == null && Boolean(view.overview?.worktree_default);
   function drawBranch() {
     const s = summary;
     const next = view.session ? null : view.nextWorktree;
     branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
     if (branchChip.hidden) return;
+    const auto = autoWorktree();
     const label = next ? `${tr("New worktree", "新工作树")} · ${next.branch}`
-      : `${s.branch || tr("detached", "游离 HEAD")}${s.worktree ? ` · ${tr("worktree", "工作树")}` : ""}`;
+      : auto ? `${tr("New worktree", "新工作树")} · ${tr("automatic", "自动")}`
+        : `${s.branch || tr("detached", "游离 HEAD")}${s.worktree ? ` · ${tr("worktree", "工作树")}` : ""}`;
     branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
-    branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
+    branchChip.classList.toggle("worktree", Boolean(next || auto || s.worktree));
     branchChip.title = next ? tr(`The conversation starts in a new folder on branch ${next.branch}, from `
       + `${next.base || s.branch}`, `会话将在新目录中开始，分支 ${next.branch}，基于 ${next.base || s.branch}`)
-      : s.worktree ? tr(`A worktree of ${short(s.main)}`, `${short(s.main)} 的工作树`)
-        : tr("The branch the work is on", "当前工作所在分支");
+      : auto ? tr(`The conversation starts in a new folder on a new branch from ${s.branch || "HEAD"}`,
+        `会话将在新目录中开始，基于 ${s.branch || "HEAD"} 新建分支`)
+        : s.worktree ? tr(`A worktree of ${short(s.main)}`, `${short(s.main)} 的工作树`)
+          : tr("The branch the work is on", "当前工作所在分支");
   }
   const suggestBranch = () => {
     const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
@@ -399,8 +405,10 @@
     if (!view.session) {
       branchMenu([
         tr("Where the conversation works", "会话工作位置"),
-        [`${view.nextWorktree ? "" : "✓ "}${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => {
-          view.nextWorktree = null; drawBranch(); }],
+        ...(view.overview?.worktree_default ? [[`${autoWorktree() ? "✓ " : ""}${tr("New worktree", "新工作树")} · `
+          + tr("automatic", "自动"), () => { view.nextWorktree = null; drawBranch(); }]] : []),
+        [`${view.nextWorktree || autoWorktree() ? "" : "✓ "}${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => {
+          view.nextWorktree = view.overview?.worktree_default ? false : null; drawBranch(); }],
         [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
           () => guard(chooseWorktree)(s.branch || "HEAD")],
         ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
@@ -426,9 +434,12 @@
     ]);
   });
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
-  window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});
+  // (the server names an automatic worktree's branch; auto_worktree only tells this page to run the setup scripts)
+  window.freehandNewSession = () => (!view.cwd ? {} : view.nextWorktree ? { worktree: view.nextWorktree }
+    : view.nextWorktree === false && view.overview?.worktree_default ? { worktree: false }
+      : autoWorktree() && summary?.repo ? { auto_worktree: true } : {});
   addEventListener("freehand-session-created", (event) => {
-    if (!event.detail.worktree) return;
+    if (!event.detail.worktree && !event.detail.auto_worktree) return;
     view.nextWorktree = null;
     const setup = scripts.filter((s) => s.setup);
     setTimeout(() => guard(async () => { for (const s of setup) await terminal.start(s.command, s.name); })(), 300);

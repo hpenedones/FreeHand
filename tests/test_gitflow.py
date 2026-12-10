@@ -139,6 +139,34 @@ def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges
     assert [(p["path"], [r["branch"] for r in p["sessions"]]) for p in projects] == [(str(cwd), ["fh/task"])]
 
 
+def test_worktree_default_gives_each_new_conversation_its_own_worktree_unless_local_is_chosen(client, tmp_path):
+    cwd = client.hub.cwd
+    repo(cwd)
+    status, plain = client.request("/api/sessions", {"cwd": str(cwd)})
+    assert status == 200 and session.info(session.sessions_dir() / plain["id"])["cwd"] == str(cwd)   # off: as before
+    assert client.request("/api/state")[1]["worktree_default"] is False
+    assert client.request("/api/settings", {"key": "worktree_default", "value": True})[0] == 200
+    assert client.request("/api/state")[1]["worktree_default"] is True
+    made = []
+    for _ in range(2):                               # two at once get different branches
+        status, data = client.request("/api/sessions", {"cwd": str(cwd)})
+        assert status == 200, data
+        made.append(session.info(session.sessions_dir() / data["id"]))
+    for info in made:
+        work = Path(info["cwd"])
+        assert work != cwd and info["project"] == str(cwd) and info["worktree"]["branch"].startswith("freehand/")
+        assert git(work, "branch", "--show-current").strip() == info["worktree"]["branch"]
+    assert made[0]["worktree"]["branch"] != made[1]["worktree"]["branch"]
+    assert git(cwd, "branch", "--show-current").strip() == "main"
+    status, local = client.request("/api/sessions", {"cwd": str(cwd), "worktree": False})
+    assert status == 200 and session.info(session.sessions_dir() / local["id"])["cwd"] == str(cwd)
+    plain_folder = tmp_path / "notes"
+    plain_folder.mkdir()
+    session.set_trust(plain_folder, True)
+    status, data = client.request("/api/sessions", {"cwd": str(plain_folder)})   # not a repository: no worktree
+    assert status == 200 and session.info(session.sessions_dir() / data["id"])["cwd"] == str(plain_folder)
+
+
 def test_project_scripts_are_the_persons_and_run_in_a_terminal(client):
     cwd = client.hub.cwd
     status, saved = post(client, "scripts", None, folder=str(cwd),

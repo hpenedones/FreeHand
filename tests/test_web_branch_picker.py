@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from freehand import session
 from browser_ui import click, key, review_screenshots
 from test_gitflow import many_branches, repo
 import test_web_e2e as e2e
@@ -155,4 +156,27 @@ def test_only_current_branch_still_offers_actions_and_localized_search(client, c
     click(page, ".branch-after button")
     page.wait_for("dialog.open")
     assert "新建分支" in page.eval("dialog.textContent")
+    assert not page.exceptions
+
+
+def test_worktree_default_shows_an_automatic_worktree_and_local_opts_out(client, chrome_page):
+    cwd, page = client.hub.cwd, chrome_page
+    repo(cwd)
+    session.save_setting("worktree_default", True)
+    start(page, client, wb.create(client))
+    page.eval(f"openFolder({json.dumps(str(cwd))})")
+    page.wait_for("!view.session && view.overview?.worktree_default === true")
+    page.eval("freehandPanels.refresh({pr:false})")
+    page.wait_for(f"document.querySelector({json.dumps(CHIP)})?.textContent === 'New worktree · automatic'")
+    assert page.eval("freehandNewSession()") == {"auto_worktree": True}
+    open_picker(page)
+    assert page.eval("[...document.querySelectorAll('.branch-before button')].map(b => b.textContent)")[:2] == [
+        "✓ New worktree · automatic", "Local · main"]
+    click(page, ".branch-before button:nth-of-type(2)")
+    page.wait_for(f"document.querySelector({json.dumps(CHIP)}).textContent === 'main'")
+    assert page.eval("freehandNewSession()") == {"worktree": False}
+    open_picker(page)
+    click(page, ".branch-before button")
+    page.wait_for(f"document.querySelector({json.dumps(CHIP)}).textContent === 'New worktree · automatic'")
+    assert page.eval("freehandNewSession()") == {"auto_worktree": True}
     assert not page.exceptions
