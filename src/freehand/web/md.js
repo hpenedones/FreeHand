@@ -905,7 +905,13 @@ function markdown(source) {
       flush();
       const head = cells(line);
       const rows = [];
-      for (i += 2; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) rows.push(cells(lines[i]));
+      // Accept an incomplete final row starting with "|" so streaming cells stay inside the table without flickering.
+      for (i += 2; i < lines.length && (/^\s*\|.*\|\s*$/.test(lines[i])
+        || (i === lines.length - 1 && /^\s*\|/.test(lines[i]))); i++) {
+        const r = cells(lines[i]);
+        while (r.length < head.length) r.push("");
+        rows.push(r);
+      }
       i--;
       out.push('<div class="table"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join("")
                + "</tr></thead><tbody>"

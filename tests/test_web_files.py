@@ -420,3 +420,13 @@ def test_the_page_may_load_site_icons_and_nothing_else_remote(tmp_path):
         c.close()
     assert "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com;" in policy
     assert "default-src 'self';" in policy
+
+
+def test_streaming_markdown_table_row_never_pops_out_or_changes_column_count():
+    header = "| Model | Score | Speed |\n| --- | --- | --- |\n"
+    row = "| Claude | 94.2 | fast |"
+    for n in range(1, len(row) + 1):
+        html = markdown(header + row[:n])
+        assert "<p>" not in html, f"row popped out into <p> at prefix {row[:n]!r}: {html}"
+        tbody = html.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+        assert tbody.count("<td>") == 3, f"expected 3 cells at prefix {row[:n]!r}: {tbody}"

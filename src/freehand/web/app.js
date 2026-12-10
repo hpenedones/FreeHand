@@ -2069,6 +2069,7 @@ function renderMarkdown(node, text) {
   const focus = node.contains(document.activeElement) ? document.activeElement : null;
   const old = [...node.querySelectorAll(".code")];
   const scrolls = old.map((block) => block.querySelector("pre").scrollLeft);
+  const tableScrolls = [...node.querySelectorAll(".table")].map((t) => t.scrollLeft);
   content.querySelectorAll(".code").forEach((block, i) => {
     const previous = old[i];
     if (!previous) return;
@@ -2093,6 +2094,7 @@ function renderMarkdown(node, text) {
   const changed = node.querySelector(":scope > .note.changed");   // folded in by foldTurn while it still flowed
   node.replaceChildren(content);
   old.forEach((block, i) => { block.querySelector("pre").scrollLeft = scrolls[i]; });
+  node.querySelectorAll(".table").forEach((t, i) => { if (tableScrolls[i]) t.scrollLeft = tableScrolls[i]; });
   if (copyButton) node.prepend(copyButton);
   if (changed) node.append(changed);
   if (foot) node.append(foot);
