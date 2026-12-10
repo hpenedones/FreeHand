@@ -428,9 +428,16 @@ class Hub:
         return parent_id
 
     def set_parent(self, sid: str, parent_id: Any) -> dict[str, Any]:
-        c = self.controller(sid)
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
+            raise ApiError(404, "Session not found.")
+        d = session.sessions_dir() / sid
+        if not (d / "session.json").exists():
+            raise ApiError(404, "Session not found.")
         parent = self.validate_parent(parent_id, child_id=sid)
-        session.set_parent(c.dir, parent)
+        session.set_parent(d, parent)
+        c = self.controllers.get(sid)
+        if not c:
+            return {"id": sid, "parent_id": parent}
         state = c.state()
         c.emit({"type": "flags", "state": state})
         return state

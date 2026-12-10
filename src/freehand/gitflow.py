@@ -442,19 +442,33 @@ def _schedule_pr_fetch(kind: str, target: str, cwd: Path) -> None:
     threading.Thread(target=worker, name="freehand-pr", daemon=True).start()
 
 
+_REPO_META_CACHE: dict[str, tuple[float, tuple[Path | None, str, str]]] = {}
+_REPO_META_TTL = 30.0
+
+
 def _github_repo(cwd: Path | None) -> tuple[Path | None, str, str]:
     """Return (root, branch, default_base) if *cwd* is a Git repo with a GitHub remote, else (None, '', '')."""
     if not cwd or not cwd.is_dir():
         return None, "", ""
+    key = str(cwd)
+    now = time.monotonic()
+    with _PR_CACHE_LOCK:
+        cached = _REPO_META_CACHE.get(key)
+        if cached and now - cached[0] < _REPO_META_TTL:
+            return cached[1]
+    result: tuple[Path | None, str, str] = (None, "", "")
     try:
         root = git_root(cwd)
     except WorkbenchError:
-        return None, "", ""
-    remotes = _try(root, "remote").splitlines()
-    remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
-    if not remote or not web_url(_try(root, "remote", "get-url", remote)):
-        return None, "", ""
-    return root, _try(root, "branch", "--show-current"), default_branch(root, remote)
+        root = None
+    if root is not None:
+        remotes = _try(root, "remote").splitlines()
+        remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
+        if remote and web_url(_try(root, "remote", "get-url", remote)):
+            result = (root, _try(root, "branch", "--show-current"), default_branch(root, remote))
+    with _PR_CACHE_LOCK:
+        _REPO_META_CACHE[key] = (now, result)
+    return result
 
 
 def session_prs(session_dir: Path, cwd: Path | None, branch: str = "", *, fetch: bool = True) -> list[dict[str, Any]]:
