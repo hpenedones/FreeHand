@@ -248,6 +248,36 @@ def test_late_send_acknowledgement_cannot_restore_an_already_finished_spinner(da
     assert daily.eval("!log.querySelector('.welcome')")
 
 
+
+def test_resume_button_on_failed_and_interrupted_receipts(daily):
+    daily.eval("""(() => {
+        window.__calls = [];
+        const orig = api;
+        api = (path, body) => {
+            if (path.endsWith('/message') || path.endsWith('/rewind')) {
+                window.__calls.push([path, body]);
+                return Promise.resolve({result: 'started'});
+            }
+            return orig(path, body);
+        };
+    })()""")
+    daily.eval("show({type:'user', text:'Do the thing', n:0}); "
+               "show({type:'turn_end', status:'interrupted', summary:'', "
+               "state:{...view.state, busy:false, stopping:false}});")
+    assert daily.eval("[...log.querySelectorAll('.receipt .again button')].map(b => b.textContent)") == ["Resume"]
+    daily.eval("log.querySelector('.receipt .resume').click()")
+    daily.wait_for("window.__calls.length === 1")
+    path, body = daily.eval("window.__calls[0]")
+    assert path.endswith("/message") and body == {"text": "Continue from where you left off."}
+    # error receipt shows both Resume and Try again inside a single .again wrapper, cleared on next user turn
+    daily.eval("show({type:'user', text:'Next', n:1});")
+    assert daily.eval("log.querySelectorAll('.again').length") == 0
+    daily.eval("show({type:'turn_end', status:'error', summary:'Boom'});")
+    assert daily.eval("[...log.querySelectorAll('.receipt .again button')].map(b => b.textContent)") == [
+        "Resume", "Try again",
+    ]
+    assert daily.eval("log.querySelectorAll('.receipt .again').length") == 1
+
 def test_shell_escape_during_process_start_is_not_lost(client, monkeypatch):
     from types import SimpleNamespace
 

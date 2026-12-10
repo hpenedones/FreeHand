@@ -243,6 +243,12 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #sessions .row .child-toggle .i { width: 11px; height: 11px; transition: transform .12s ease; }
 #sessions .row.has-children:not(.folded) .child-toggle .i { transform: rotate(90deg); }
 #sessions .row .child-toggle .dot { position: static; width: 6px; height: 6px; margin: 0 0 0 2px; }
+#sessions .row .row-resume { flex: none; width: 20px; height: 20px; border-radius: 6px; color: var(--red);
+  background: color-mix(in srgb, var(--red) 12%, transparent); align-self: center; }
+#sessions .row .row-resume .i { width: 11px; height: 11px; fill: currentColor; }
+#sessions .row .row-resume:hover { color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#sessions .row .row-resume:disabled { opacity: .5; }
 .welcome .child-of { margin-top: 8px; gap: 6px; cursor: default; max-width: min(420px, 90vw); }
 .welcome .child-of b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .welcome .child-of .icon { width: 18px; height: 18px; margin-left: 2px; }
@@ -557,6 +563,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .note .link:hover, .receipt .link:hover { color: var(--violet); }
 .receipt .link { border: 0; background: none; padding: 0; font: inherit; color: var(--muted); cursor: pointer;
                  text-decoration: underline; text-underline-offset: 2px; }
+.receipt .again { display: inline-flex; gap: 10px; align-items: center; }
 .working { display: flex; align-items: baseline; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--faint);
            font-variant-numeric: tabular-nums; }
 /* what is under way: a light passes over the words, then rests */
@@ -888,6 +895,7 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
                                                      #3a78ff, #22c3f3);
                          background-size: 200% 200%; animation: flow 2.6s ease-in-out infinite alternate; }
 #sessions .dot.unread { background: var(--ok); }
+#sessions .dot.failed { background: var(--red); }
 /* something left in its input: a pen where the dot would be */
 #sessions .row > .i.draft { position: absolute; left: 6px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
                             color: var(--muted); }

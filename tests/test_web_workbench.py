@@ -352,6 +352,95 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
         c.busy = False
 
 
+
+def test_activity_resume_single_and_all_failed_sessions(chrome_page, client):
+    from test_no_project import record
+
+    one, two, ok = (create(client, True) for _ in range(3))
+    for sid, title in ((one, "First failure"), (two, "Stopped midway"), (ok, "Finished fine")):
+        record(client.hub.controller(sid).dir, title, 1)
+    client.hub.controller(one).emit({"type": "turn_end", "status": "error", "summary": "Rate limit"})
+    client.hub.controller(two).emit({"type": "turn_end", "status": "interrupted", "summary": ""})
+    client.hub.controller(ok).emit({"type": "turn_end", "status": "replied", "summary": ""})
+    page = chrome_page
+    start(page, client, ok)
+    page.eval(f"unmarkSeen({one!r}, 0); unmarkSeen({two!r}, 0); drawSessions()")
+    page.eval("""(() => {
+        window.__resumed = [];
+        const orig = api;
+        api = (path, body) => {
+            if (path.endsWith('/message')) {
+                window.__resumed.push([path, body.text]);
+                return Promise.resolve({result: 'started'});
+            }
+            return orig(path, body);
+        };
+    })()""")
+    page.eval("freehandWorkbench.open('tasks')")
+    page.wait_for("Boolean(document.querySelector('.act-tabs [data-filter=failed]'))")
+    page.eval("document.querySelector('.act-tabs [data-filter=failed]').click()")
+    page.wait_for("document.querySelectorAll('.act-card').length === 2 "
+                  "&& !document.querySelector('.act-resume-all').hidden")
+    # single-session Resume button
+    page.eval(f"""document.querySelector('.act-card[data-id="{one}"] .act-resume').click()""")
+    page.wait_for("window.__resumed.length === 1")
+    assert page.eval("window.__resumed[0]") == [f"/api/sessions/{one}/message", "Continue from where you left off."]
+    # Resume all button
+    page.eval("window.__resumed = []; document.querySelector('.act-resume-all').click()")
+    page.wait_for("window.__resumed.length === 2")
+    got = sorted(page.eval("window.__resumed"))
+    assert got == sorted([
+        [f"/api/sessions/{one}/message", "Continue from where you left off."],
+        [f"/api/sessions/{two}/message", "Continue from where you left off."],
+    ])
+    assert "Resumed 2 sessions" in page.eval("$('toasts').textContent")
+    assert not page.exceptions
+
+
+def test_sidebar_row_and_menu_resume_failed_session(chrome_page, client):
+    from test_no_project import record
+
+    bad, ok = create(client, True), create(client, True)
+    record(client.hub.controller(bad).dir, "Failed job", 1)
+    record(client.hub.controller(ok).dir, "Clean job", 1)
+    client.hub.controller(bad).emit({"type": "turn_end", "status": "error", "summary": "Timeout"})
+    client.hub.controller(ok).emit({"type": "turn_end", "status": "replied", "summary": ""})
+    page = chrome_page
+    start(page, client, ok)
+    page.wait_for(f"""Boolean(document.querySelector('[data-menu="session:{bad}"]'))""")
+    page.eval("""(() => {
+        window.__resumed = [];
+        const orig = api;
+        api = (path, body) => {
+            if (path.endsWith('/message')) {
+                window.__resumed.push([path, body.text]);
+                return Promise.resolve({result: 'started'});
+            }
+            return orig(path, body);
+        };
+    })()""")
+    # failed row has .row-resume and .dot.failed; clean row has neither
+    assert page.eval(f"""Boolean(document.querySelector('[data-menu="session:{bad}"]')"""
+                     f""".closest('.row').querySelector('.row-resume'))""")
+    assert page.eval(f"""Boolean(document.querySelector('[data-menu="session:{bad}"]')"""
+                     f""".closest('.row').querySelector('.dot.failed'))""")
+    assert not page.eval(f"""Boolean(document.querySelector('[data-menu="session:{ok}"]')"""
+                         f""".closest('.row').querySelector('.row-resume'))""")
+    # clicking the inline Resume button next to the session name
+    page.eval(f"""document.querySelector('[data-menu="session:{bad}"]')"""
+              f""".closest('.row').querySelector('.row-resume').click()""")
+    page.wait_for("window.__resumed.length === 1")
+    assert page.eval("window.__resumed[0]") == [f"/api/sessions/{bad}/message", "Continue from where you left off."]
+    # opening the session's ⋯ menu includes Resume at the top
+    page.eval(f"""document.querySelector('[data-menu="session:{bad}"]').click()""")
+    page.wait_for("Boolean(document.querySelector('.pop'))")
+    items = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+    assert items[0] == "Resume"
+    page.eval("window.__resumed = []; document.querySelector('.pop button').click()")
+    page.wait_for("window.__resumed.length === 1")
+    assert page.eval("window.__resumed[0]") == [f"/api/sessions/{bad}/message", "Continue from where you left off."]
+    assert not page.exceptions
+
 def test_a_turn_says_what_it_is_doing():
     from freehand.control import doing
 

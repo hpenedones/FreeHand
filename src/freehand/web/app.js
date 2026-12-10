@@ -1154,6 +1154,11 @@ const ENDINGS = {
   stopped_max_turns: "Stopped at the limit of model calls for one turn.",
   stopped_max_cost: "Stopped at this session's cost limit.",
 };
+const RESUMABLE_STATUSES = new Set([
+  "error", "failed", "interrupted", "stopped_usage_limit", "stopped_max_turns", "stopped_max_cost",
+]);
+const RESUME_TEXT = "Continue from where you left off.";
+const canResumeSession = (s) => Boolean(s && !s.busy && !s.elsewhere && RESUMABLE_STATUSES.has(s.status));
 
 function filesChip(ev) {
   const added = ev.files.reduce((n, f) => n + (f.added || 0), 0);
@@ -1867,11 +1872,19 @@ function showEvent(ev) {
     case "flags":                                     // pinned or archived in another tab
       setState(ev.state);
       break;
-    case "interrupt":
+    case "interrupt": {
       closeBlocks();
       endGroup();
-      add(el("div", "receipt", "Stopped"));
+      const receipt = add(el("div", "receipt", "Stopped"));
+      const actions = el("span", "again");
+      const resume = el("button", "link resume", "Resume");
+      resume.type = "button";
+      resume.title = "Continue this session from where it left off";
+      resume.addEventListener("click", () => resumeSession());
+      actions.append(resume);
+      receipt.append(actions);
       break;
+    }
     case "stopping":
       setStopping(true);
       break;
@@ -1914,13 +1927,26 @@ function showEvent(ev) {
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
         const receipt = add(withLinks(el("div", "receipt " + (ev.status === "interrupted" ? "" : "err")), text));
-        if (ev.status === "error" && view.asked) {      // as ChatGPT has it: the same message once more
-          const again = el("button", "link again", "Try again");
-          again.type = "button";
-          again.title = "Rewind the conversation to before your last message and send it again";
-          const { n, text: asked } = view.asked;
-          again.addEventListener("click", () => tryAgain(n, asked));
-          receipt.append(again);
+        const canResume = RESUMABLE_STATUSES.has(ev.status);
+        const canTryAgain = ev.status === "error" && Boolean(view.asked);
+        if (canResume || canTryAgain) {
+          const actions = el("span", "again");
+          if (canResume) {
+            const resume = el("button", "link resume", "Resume");
+            resume.type = "button";
+            resume.title = "Continue this session from where it left off";
+            resume.addEventListener("click", () => resumeSession());
+            actions.append(resume);
+          }
+          if (canTryAgain) {                            // as ChatGPT has it: the same message once more
+            const again = el("button", "link try-again", "Try again");
+            again.type = "button";
+            again.title = "Rewind the conversation to before your last message and send it again";
+            const { n, text: asked } = view.asked;
+            again.addEventListener("click", () => tryAgain(n, asked));
+            actions.append(again);
+          }
+          receipt.append(actions);
         }
       }
       if (ev.not_sent && ev.not_sent.length) {
@@ -2939,11 +2965,13 @@ function sessionRow(s, meta, tree = null) {
   if (s.id === view.session) row.setAttribute("aria-current", "page");
   row.classList.toggle("unread", unread);
   row.tabIndex = 0;
-  if (s.busy || unread) {
-    const dot = el("span", "dot " + (s.busy ? "working" : "unread"));
+  const failed = canResumeSession(s);
+  if (s.busy || failed || unread) {
+    const kind = s.busy ? "working" : failed ? "failed" : "unread";
+    const dot = el("span", "dot " + kind);
     // the sidebar is drawn again every few seconds: the flow keeps its phase from the clock, so it never jumps
     if (s.busy) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
-    dot.title = s.busy ? "working" : "finished since you last looked";
+    dot.title = s.busy ? "working" : failed ? "stopped or failed" : "finished since you last looked";
     dot.setAttribute("role", "img");
     dot.setAttribute("aria-label", dot.title);
     row.append(dot);
@@ -3002,6 +3030,19 @@ function sessionRow(s, meta, tree = null) {
       drawSessions();
     });
     extras.push(toggle);
+  }
+  if (failed) {
+    const resumeBtn = el("button", "icon row-resume");
+    resumeBtn.type = "button";
+    resumeBtn.title = "Resume session";
+    resumeBtn.setAttribute("aria-label", `Resume ${s.title || "this session"}`);
+    resumeBtn.append(icon("play"));
+    resumeBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      resumeBtn.disabled = true;
+      void resumeById(s.id).finally(() => { resumeBtn.disabled = false; });
+    });
+    extras.push(resumeBtn);
   }
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
   row.append(name, ...extras, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
@@ -3379,6 +3420,7 @@ const showArchived = guard(async (p) => {
 
 function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
   return [
+    ...(canResumeSession(flags) ? [["Resume", () => resumeById(id)]] : []),
     ["Rename", () => renameSession(id, title)],
     ...(flags.archived ? [] : [["New child session", () => startChildSession(id, title, flags)]]),
     ...(flags.parent_id ? [["Detach from parent", () => detachSession(id)]] : []),
@@ -5507,6 +5549,28 @@ function putBack(id) {
     } catch (error) { toast(error.message); }
   };
 }
+
+// "Resume": keep the work done so far and nudge the session to continue from where it stopped.
+const resumeSession = guard(async () => {
+  if (!view.session) return;
+  if (view.state && atWork(view.state)) { toast("this waits until the model is done"); return; }
+  const id = view.session, load = sessionLoad;
+  const current = () => view.session === id && sessionLoad === load;
+  const sentState = view.state;
+  await api(at("message"), { text: RESUME_TEXT });
+  if (!current()) return;
+  view.turnStart = Date.now();
+  if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
+  input.focus();
+});
+
+const resumeById = guard(async (id) => {
+  if (!id) return;
+  if (id === view.session) { await resumeSession(); return; }
+  await api(`/api/sessions/${id}/message`, { text: RESUME_TEXT });
+  toast("Resumed session");
+  await loadOverview();
+});
 
 // "Try again": the conversation back to before the person's message *n*, and *text* sent in its place with the
 // message's images. Not sent, the words and images go to the input.

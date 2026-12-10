@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
-from freehand.control import IMAGES_MAX, ControlError, Controller, history
+from freehand.control import IMAGES_MAX, ControlError, Controller, history, session_status
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
@@ -363,10 +363,12 @@ class Hub:
         """A session as the sidebar lists it."""
         c = self.controllers.get(s["id"])
         folder = session.project_path(s)
+        busy = bool(c and (c.busy or c.elsewhere))
         return {"id": s["id"], "title": s.get("title") or "", "updated": s["updated"], "asked": s["asked"],
                 "project": Path(folder).name if folder else "No project", "project_path": folder,
                 "branch": (s.get("worktree") or {}).get("branch") or "",
-                "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
+                "calls": s.get("turns", 0), "busy": busy,
+                "status": session_status(s["path"], s.get("meta"), busy=busy),
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived")),
                 "parent_id": s.get("parent_id") or None}
 
