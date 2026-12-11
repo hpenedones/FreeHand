@@ -44,6 +44,7 @@ const ICONS = {
   git: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 12h6M15 12h6",
   inbox: "M4 13h4.5l1.5 2.5h4l1.5-2.5H20M4 13l2.5-8h11L20 13v6H4z",
   activity: "M3 12h4l3-7 4 14 3-7h4",
+  board: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
@@ -6585,7 +6586,8 @@ $("new").title = `New conversation (${MOD}N)`;
   nav.append(hint);
   $("review-pr")?.prepend(icon("prOpen"));
   $("review-pr")?.addEventListener("click", () => startReviewSession());
-  const labels = { new: "New conversation", quick: "Search", inbox: "Activity", "review-pr": "Review PR" };
+  const labels = { new: "New conversation", quick: "Search", inbox: "Activity", missions: "Missions",
+    "review-pr": "Review PR" };
   for (const id of Object.keys(labels)) {
     const btn = $(id);
     if (!btn) continue;

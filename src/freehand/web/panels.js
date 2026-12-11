@@ -472,6 +472,9 @@
     $("drawer").classList.toggle("tabbed", !tabs.hidden);
     if (active === "tasks") $("inbox").setAttribute("aria-current", "page");
     else $("inbox").removeAttribute("aria-current");
+    if (active === "missions") $("missions")?.setAttribute("aria-current", "page");
+    else $("missions")?.removeAttribute("aria-current");
+    $("drawer").classList.toggle("mission-board", active === "missions");
     tabs.replaceChildren(...TABS.map(([key, en, cn]) => {
       const b = button(key === active ? "on" : "", "", tr(en, cn));
       b.dataset.panel = key;
