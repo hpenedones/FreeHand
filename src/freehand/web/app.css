@@ -701,6 +701,21 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .menu .k, .list .k { font: 12.5px/1.6 var(--mono); color: var(--ink); white-space: nowrap; }
 .menu .d, .list .d { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis;
                      white-space: nowrap; }
+.menu .menu-head { font-size: 11px; font-weight: 550; color: var(--muted); padding: 4px 10px 2px;
+                   letter-spacing: .02em; }
+.menu button.popup-session { align-items: center; gap: 8px; }
+.menu .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.menu .dot.working { background: linear-gradient(135deg, #ffc42e, #ff8a2a, #ff4a4a, #ff4d8d, #d43dd0, #7a4dff,
+                                                 #3a78ff, #22c3f3);
+                     background-size: 200% 200%; animation: flow 2.6s ease-in-out infinite alternate; }
+.menu .dot.unread { background: var(--ok); }
+.menu .dot.failed { background: var(--red); }
+.menu .session-title { color: var(--ink); font-size: 13px; font-weight: 500; overflow: hidden;
+                       text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.menu .session-id { font: 11.5px/1.4 var(--mono); color: var(--muted); flex: none; }
+.menu .session-meta { margin-left: auto; color: var(--muted); font-size: 12px; overflow: hidden;
+                      text-overflow: ellipsis; white-space: nowrap; max-width: 45%; flex-shrink: 1; }
+.menu .session-branch { font-family: var(--mono); font-size: 11.5px; }
 .pop { position: fixed; z-index: 20; min-width: 200px; background: var(--raised); border: 1px solid var(--hair);
        border-radius: 10px; box-shadow: var(--shadow); padding: 5px; }
 /* Menus take focus for arrow navigation; only the actionable item needs a focus indicator. */

@@ -5129,6 +5129,52 @@ function runCommand(text) {
 }
 
 let fileQuery = 0, fileSuggestPending = false;
+
+function shortSessionId(id) {
+  if (!id) return "";
+  const parts = String(id).split("-");
+  return parts.length >= 3 ? parts[parts.length - 1] : String(id).slice(-8);
+}
+
+function sessionMentionRef(s) {
+  let clean = (s.title || "").replace(/\s+/g, " ").trim();
+  if (clean.length > 80) clean = clean.slice(0, 77).trimEnd() + "…";
+  return clean ? `session:${s.id} (${clean})` : `session:${s.id}`;
+}
+
+function sessionMentionStatus(s) {
+  if (s.busy) return { kind: "working", label: "working" };
+  if (canResumeSession(s)) return { kind: "failed", label: "stopped or failed" };
+  if (s.id in seen && s.updated > seen[s.id] + 1) {
+    return { kind: "unread", label: "finished since you last looked" };
+  }
+  return { kind: "idle", label: "idle" };
+}
+
+function mentionSessions(query) {
+  const byId = new Map();
+  for (const g of sessionGroups(view.overview)) {
+    for (const s of g.sessions || []) {
+      if (!s?.id || s.archived || byId.has(s.id)) continue;
+      byId.set(s.id, { ...s, project: s.project || g.name || "" });
+    }
+  }
+  for (const s of [...(view.overview?.pinned || []), ...(view.overview?.recent || [])]) {
+    if (!s?.id || s.archived || byId.has(s.id)) continue;
+    byId.set(s.id, s);
+  }
+  const q = query.trim().toLowerCase().replace(/^session:/, "");
+  const matches = [...byId.values()].filter((s) => {
+    if (!q) return true;
+    const fields = [s.title || "", s.id || "", s.project || "", s.branch || ""];
+    return fields.some((f) => f.toLowerCase().includes(q));
+  });
+  matches.sort((a, b) => (a.id === view.session ? 1 : 0) - (b.id === view.session ? 1 : 0)
+    || (a.busy ? 0 : 1) - (b.busy ? 0 : 1)
+    || ((b.updated || b.asked || 0) - (a.updated || a.asked || 0)));
+  return matches.slice(0, 12);
+}
+
 function showPopup(items, pick) {
   if (items.length) window.freehandSuggestions?.cancel();
   const popup = $("popup");
@@ -5137,12 +5183,39 @@ function showPopup(items, pick) {
   view.popupAt = Math.min(view.popupAt, Math.max(items.length - 1, 0));
   popup.replaceChildren();
   popup.hidden = !items.length;
+  let lastSection = "";
   items.forEach((item, i) => {
-    const button = el("button", i === view.popupAt ? "on" : "");
+    if (item.section && item.section !== lastSection) {
+      const head = el("div", "menu-head", item.section);
+      head.setAttribute("role", "presentation");
+      popup.append(head);
+      lastSection = item.section;
+    }
+    const button = el("button", (item.kind === "session" ? "popup-session " : "") + (i === view.popupAt ? "on" : ""));
     button.type = "button";
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", String(i === view.popupAt));
-    button.append(el("span", "k", item.key), el("span", "d", item.detail || ""));
+    if (item.kind === "session") {
+      const s = item.session;
+      button.dataset.sessionId = s.id;
+      const status = sessionMentionStatus(s);
+      const dot = el("span", `dot ${status.kind}`);
+      if (status.kind === "working") dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
+      dot.title = status.label;
+      dot.setAttribute("role", "img");
+      dot.setAttribute("aria-label", status.label);
+      button.append(dot, el("span", "session-title", s.title || "(no title)"),
+                    el("span", "session-id", shortSessionId(s.id)));
+      const meta = el("span", "session-meta");
+      if (s.project) meta.append(el("span", "session-project", s.project));
+      if (s.branch) {
+        if (s.project) meta.append(document.createTextNode(" · "));
+        meta.append(el("span", "session-branch", s.branch));
+      }
+      if (meta.childNodes.length) button.append(meta);
+    } else {
+      button.append(el("span", "k", item.key), el("span", "d", item.detail || ""));
+    }
     button.addEventListener("mousedown", (event) => { event.preventDefault(); pick(item); });
     popup.append(button);
   });
@@ -5162,6 +5235,7 @@ async function suggest() {
   fileSuggestPending = false;
   const before = input.value.slice(0, input.selectionStart);
   if (/^\/[\w-]*$/.test(before)) {
+    view.popupAt = 0;
     const word = before.toLowerCase();
     const items = [...COMMANDS.filter((c) => c[0].startsWith(word)).map(([key, detail, run]) => ({ key, detail, run })),
                    ...view.commands.filter((c) => `/${c.name}`.startsWith(word))
@@ -5182,22 +5256,39 @@ async function suggest() {
     return;
   }
   const mention = before.match(/(^|\s)@([^\s@]*)$/);
-  const workdir = view.state?.cwd || view.cwd;
-  if (mention && workdir) {
-    fileSuggestPending = true;
-    const { files } = await api(`/api/files?cwd=${encodeURIComponent(workdir)}&q=${encodeURIComponent(mention[2])}`)
-      .catch(() => ({ files: [] }));
-    if (mine !== fileQuery) return;
-    fileSuggestPending = false;
-    if (draft !== draftKey() || document.activeElement !== input
-        || input.value.slice(0, input.selectionStart) !== before) return;
-    showPopup(files.map((f) => ({ key: f })), (item) => {
-      const start = before.length - mention[2].length - 1;
-      setInput(input.value.slice(0, start) + item.key + " " + input.value.slice(input.selectionStart),
-               start + item.key.length + 1);
+  if (mention) {
+    view.popupAt = 0;
+    const query = mention[2];
+    const start = before.length - query.length - 1;
+    const pickMention = (item) => {
+      const text = item.kind === "session" ? sessionMentionRef(item.session) : item.key;
+      const after = input.value.slice(input.selectionStart);
+      const trail = after.startsWith(" ") ? "" : " ";
+      setInput(input.value.slice(0, start) + text + trail + after, start + text.length + trail.length);
       hidePopup();
       grow();
-    });
+    };
+    const sessionItems = mentionSessions(query).map((s) => ({
+      kind: "session", section: "Sessions", key: s.id, session: s,
+    }));
+    const showCombined = (files) => {
+      const fileItems = files.map((f) => ({
+        kind: "file", section: sessionItems.length ? "Files" : "", key: f,
+      }));
+      showPopup([...sessionItems, ...fileItems], pickMention);
+    };
+    showCombined([]);
+    const workdir = view.state?.cwd || view.cwd;
+    if (workdir) {
+      fileSuggestPending = true;
+      const { files } = await api(`/api/files?cwd=${encodeURIComponent(workdir)}&q=${encodeURIComponent(query)}`)
+        .catch(() => ({ files: [] }));
+      if (mine !== fileQuery) return;
+      fileSuggestPending = false;
+      if (draft !== draftKey() || document.activeElement !== input
+          || input.value.slice(0, input.selectionStart) !== before) return;
+      showCombined(files || []);
+    }
     return;
   }
   hidePopup();
@@ -5220,7 +5311,7 @@ function help() {
                   [`${MOD}B`, "show or hide the sidebar"],
                   [`${MOD},`, "settings"], [`${MOD}/`, "this list"], ["F2", "rename this session"],
                   ...(desktop ? [[`${MOD}F`, "find in this conversation"]] : []),
-                  ["@", "mention a file"], ["!command", "run in your own shell and share it"],
+                  ["@", "mention a session or file"], ["!command", "run in your own shell and share it"],
                   ["!!command", "run without sharing"], ...COMMANDS.map(([k, d]) => [k, d]),
                   ...view.commands.map((c) => [`/${c.name}`, `${c.description} (sent to the model)`])];
     for (const [key, detail] of rows) {
