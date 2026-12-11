@@ -1248,6 +1248,8 @@ class Handler(BaseHTTPRequestHandler):
         inbox: queue.Queue[dict[str, Any]] = queue.Queue()
         with c.lock:
             missed = c.replay_after(after) if after is not None else None
+            live_text = (c._said if (missed is None and c.busy and c._said
+                                     and len(c.agent.items) == c._said_at) else "")
             c.listeners.append(inbox.put)
             hello_seq = c.seq
         try:
@@ -1259,6 +1261,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             pending: list[dict[str, Any]] = [
                 {"type": "hello", "state": c.state(), "resumed": missed is not None, "seq": hello_seq},
+                *([{"type": "text", "delta": live_text}] if live_text else []),
                 *(missed or []),
             ]
             while True:

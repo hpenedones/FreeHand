@@ -1459,3 +1459,38 @@ def test_start_review_session_from_pr_url_and_session_id(project, monkeypatch):
 
     # 3. Unknown target returns 400
     assert project.request("/api/review", {"target": "not-a-real-session-or-pr"})[0] == 400
+
+
+def test_sse_mid_stream_connect_replays_already_streamed_text_prefix(project):
+    import urllib.request
+
+    project.request("/api/trust", {"cwd": str(project.hub.cwd), "trusted": True})
+    status, created = project.request("/api/sessions", {"cwd": str(project.hub.cwd)})
+    assert status == 200
+    sid = created["id"]
+    c = project.hub.controller(sid)
+    c.busy = True
+    try:
+        c.observe("model_call", {"turn": 1})
+        c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "1. First\n"}})
+        c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "2. Second\n"}})
+
+        # Client connects mid-stream (no Last-Event-ID): should receive the prefix, then live deltas
+        req = urllib.request.Request(f"{project.base}/api/sessions/{sid}/events",
+                                     headers={"Authorization": f"Bearer {project.hub.token}"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            seen = []
+            while len(seen) < 2:
+                line = resp.readline().decode("utf-8")
+                if line.startswith("data: "):
+                    seen.append(json.loads(line[6:]))
+            assert seen[0]["type"] == "hello"
+            assert seen[1] == {"type": "text", "delta": "1. First\n2. Second\n"}
+            c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "3. Third"}})
+            while len(seen) < 3:
+                line = resp.readline().decode("utf-8")
+                if line.startswith("data: "):
+                    seen.append(json.loads(line[6:]))
+            assert seen[2]["type"] == "text" and seen[2]["delta"] == "3. Third"
+    finally:
+        c.busy = False

@@ -243,7 +243,7 @@ class Controller:
         self.doing: dict[str, Any] | None = None          # what a working turn is at now, for Activity to show
         self.transport_notice: dict[str, Any] | None = None
         self.seq = 0
-        self.buffer: deque[dict[str, Any]] = deque(maxlen=500)   # recent events for SSE Last-Event-ID replay
+        self.buffer: deque[dict[str, Any]] = deque(maxlen=2000)   # recent events for SSE Last-Event-ID replay
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
@@ -287,6 +287,10 @@ class Controller:
                 self.transport_notice = dict(event)
             elif kind in ("model_call", "turn_end"):
                 self.transport_notice = None
+            if kind == "text":
+                self._said += str(event.get("delta") or "")
+            elif kind in ("model_call", "retry", "transport_fallback", "tool_start", "turn_end"):
+                self._said = ""
             self.seq += 1
             event = {**event, "seq": self.seq}
             self.buffer.append(event)
@@ -454,7 +458,6 @@ class Controller:
                 self.emit({"type": "retry_end"})
             event, d = data["event"], data["data"]
             if event == "response.output_text.delta":
-                self._said += d.get("delta", "")
                 self.emit({"type": "text", "delta": d.get("delta", "")})
             elif event == "response.reasoning_summary_text.delta":
                 self.emit({"type": "reasoning", "delta": d.get("delta", "")})
