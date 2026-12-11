@@ -505,11 +505,13 @@ function popMenu(anchor, rows, cls = "") {
   for (const row of rows) {
     if (row === "-") { pop.append(el("hr")); continue; }
     if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
-    const [label, action, cls] = row;
+    const [label, action, cls, opts] = row;
     const button = el("button", cls || "");
     button.append(label);
     button.type = "button";
-    button.addEventListener("click", () => { closeMenus(); action(); });
+    if (opts?.disabled) button.disabled = true;
+    if (opts?.title) button.title = opts.title;
+    button.addEventListener("click", () => { if (button.disabled) return; closeMenus(); action(); });
     pop.append(button);
   }
   pop.tabIndex = -1;
@@ -3333,6 +3335,54 @@ function sessionRow(s, meta, tree = null) {
     popMenu(more, sessionMenu(s.id, s.title, menuFlags, more));
   });
   row.title = s.title || "";                          // the whole name, where the row cuts it
+  row.draggable = true;
+  row.dataset.sessionId = s.id;
+  row.addEventListener("dragstart", (event) => {
+    if (event.target.closest?.("button")) { event.preventDefault(); return; }
+    draggedSession = s;
+    row.classList.add("dragging");
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData(SESSION_DRAG_MIME, s.id);
+      event.dataTransfer.setData("text/plain", s.id);
+    }
+  });
+  row.addEventListener("dragover", (event) => {
+    const types = [...(event.dataTransfer?.types || [])];
+    const isSessionDrag = Boolean(draggedSession) || types.includes(SESSION_DRAG_MIME);
+    if (!isSessionDrag) return;
+    const sourceId = draggedSession?.id || event.dataTransfer?.getData(SESSION_DRAG_MIME) || "";
+    if (sourceId && sourceId === s.id) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    if (dropTargetRow !== row) {
+      if (dropTargetRow) dropTargetRow.classList.remove("drop-target");
+      dropTargetRow = row;
+      row.classList.add("drop-target");
+    }
+  });
+  row.addEventListener("dragleave", (event) => {
+    if (event.relatedTarget && row.contains(event.relatedTarget)) return;
+    if (dropTargetRow === row) dropTargetRow = null;
+    row.classList.remove("drop-target");
+  });
+  row.addEventListener("drop", (event) => {
+    const types = [...(event.dataTransfer?.types || [])];
+    const rawId = draggedSession?.id
+      || (types.includes(SESSION_DRAG_MIME) ? event.dataTransfer.getData(SESSION_DRAG_MIME) : "");
+    if (!rawId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const source = (draggedSession?.id === rawId ? draggedSession : null) || allOverviewSessions().get(rawId);
+    draggedSession = null;
+    clearSessionDropVisuals();
+    if (!source || source.id === s.id) return;
+    openSessionDropMenu(row, source, s);
+  });
+  row.addEventListener("dragend", () => {
+    draggedSession = null;
+    clearSessionDropVisuals();
+  });
   row.addEventListener("keydown", (event) => {
     if (event.target !== row) return;
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
@@ -4090,6 +4140,95 @@ const detachSession = guard(async (id) => {
   await loadOverview();
   toast("detached from parent");
 });
+
+const SESSION_DRAG_MIME = "application/x-freehand-session";
+let draggedSession = null;
+let dropTargetRow = null;
+
+function allOverviewSessions() {
+  const byId = new Map();
+  for (const g of sessionGroups(view.overview)) {
+    for (const s of g.sessions || []) byId.set(s.id, s);
+  }
+  for (const s of view.overview?.recent || []) {
+    if (!byId.has(s.id)) byId.set(s.id, s);
+  }
+  return byId;
+}
+
+function isSessionDescendant(ancestorId, candidateId) {
+  if (!ancestorId || !candidateId) return false;
+  const byId = allOverviewSessions();
+  const visited = new Set([ancestorId]);
+  let cur = byId.get(candidateId)?.parent_id || null;
+  while (cur) {
+    if (cur === ancestorId) return true;
+    if (visited.has(cur)) return false;
+    visited.add(cur);
+    cur = byId.get(cur)?.parent_id || null;
+  }
+  return false;
+}
+
+function clearSessionDropVisuals() {
+  if (dropTargetRow) { dropTargetRow.classList.remove("drop-target"); dropTargetRow = null; }
+  for (const r of document.querySelectorAll("#sessions .row.drop-target, #sessions .row.dragging")) {
+    r.classList.remove("drop-target", "dragging");
+  }
+}
+
+function shortSessionLabel(s, max = 28) {
+  const raw = (s?.title || s?.id || "session").trim();
+  return raw.length > max ? `${raw.slice(0, max - 1)}…` : raw;
+}
+
+const makeChildSession = guard(async (source, target) => {
+  if (!source?.id || !target?.id || source.id === target.id || isSessionDescendant(source.id, target.id)) return;
+  const data = await api(`/api/sessions/${source.id}/parent`, { parent_id: target.id });
+  if (source.id === view.session && data.state) setState(data.state);
+  if (view.parentsFolded.delete(target.id)) keep("parentsFolded", [...view.parentsFolded]);
+  await loadOverview();
+  toast(`moved under ${shortSessionLabel(target)}`);
+});
+
+const coordinateWithSession = guard(async (source, target) => {
+  if (!source?.id || !target?.id || source.id === target.id) return;
+  $("app").classList.remove("nav");
+  drawSideButtons();
+  if (view.session !== target.id) {
+    const opened = await openSession(target.id);
+    if (opened === false) return;
+  }
+  const titlePart = source.title ? ` ("${source.title}")` : "";
+  const branchPart = source.branch ? ` on branch ${source.branch}` : "";
+  const prompt = `Coordinate with session ${source.id}${titlePart}${branchPart}: `;
+  const existing = input.value;
+  const next = existing.trim() ? `${existing.trimEnd()}\n\n${prompt}` : prompt;
+  setInput(next);
+  grow();
+});
+
+const reviewDroppedSession = guard(async (source) => {
+  if (!source?.id) return;
+  const res = await api("/api/review", { target: source.id });
+  $("app").classList.remove("nav");
+  drawSideButtons();
+  await openSession(res.id);
+  await loadOverview();
+});
+
+function openSessionDropMenu(anchor, source, target) {
+  const sourceLabel = shortSessionLabel(source);
+  const targetLabel = shortSessionLabel(target);
+  const descendant = isSessionDescendant(source.id, target.id);
+  closeMenus();
+  return popMenu(anchor, [
+    [`Make child of ${targetLabel}`, () => makeChildSession(source, target), "drop-action-child",
+      descendant ? { disabled: true, title: "Cannot nest a session under its own descendant" } : null],
+    [`Coordinate with ${sourceLabel}`, () => coordinateWithSession(source, target), "drop-action-coordinate"],
+    [`Review ${sourceLabel}'s changes`, () => reviewDroppedSession(source), "drop-action-review"],
+  ], "session-drop-pop");
+}
 
 const flagSession = guard(async (id, name, on, undone = false) => {
   const data = await api(`/api/sessions/${id}/flag`, { name, on });
