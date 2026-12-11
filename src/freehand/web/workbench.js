@@ -2,7 +2,8 @@
 "use strict";
 (() => {
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
-    ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
+    ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"],
+    ["missions", "Missions", "任务板"], ["workspaces", "Workspaces", "工作空间"],
     ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
@@ -864,11 +865,14 @@
       let filter = "running", first = true, items = [];
       const cards = new Map(), list = el("div", "act-list"), tabs = el("div", "wb-tabs act-tabs");
       const bar = el("div", "act-bar"), barActions = el("div", "act-bar-actions");
+      const toBoard = el("button", "btn act-board", tr("Missions", "任务板"));
       const resumeAll = el("button", "btn act-resume-all", tr("Resume all", "全部继续"));
       const all = el("button", "btn act-all", tr("Mark all reviewed", "全部标为已查看"));
+      toBoard.type = "button";
+      toBoard.addEventListener("click", () => open("missions"));
       resumeAll.type = "button";
       all.type = "button";
-      barActions.append(resumeAll, all);
+      barActions.append(toBoard, resumeAll, all);
       bar.append(tabs, barActions);
       body.replaceChildren(bar, list);
       const reviewedAt = (s) => (s.id in seen ? seen[s.id] : s.seen || 0);
@@ -1106,6 +1110,598 @@
         for (const card of cards.values()) {
           const clockNode = card.querySelector(".act-clock");
           if (clockNode) clockNode.textContent = clock(Number(card.dataset.since));
+        }
+        if (++tick % 3 === 0) load().catch(() => {});
+      }, 1000);
+    },
+    async missions(body) {
+      const STORAGE_KEY = "freehand.missions";
+      const readStore = () => {
+        const raw = recall(STORAGE_KEY, null);
+        const items = Array.isArray(raw?.items) ? raw.items.filter((m) => m && typeof m.id === "string"
+          && Array.isArray(m.sessions)) : [];
+        const activeId = items.some((m) => m.id === raw?.active) ? raw.active : (items[0]?.id || null);
+        return { active: activeId, items };
+      };
+      const writeStore = (next) => { keep(STORAGE_KEY, next); return next; };
+      let store = readStore();
+      let sessions = [];
+      let editing = null; // null | { id: string | null, name: string, picked: Set<string>, query: string }
+      let mode = "broadcast";
+      const cards = new Map();
+
+      const reviewedAt = (item) => (item.id in seen ? seen[item.id] : item.seen || 0);
+      const unread = (item) => !item.busy && item.updated > reviewedAt(item) + 1;
+      const failed = (item) => !item.busy && RESUMABLE_STATUSES.has(item.status);
+      const ago = (ts) => {
+        const m = Math.round(Math.max(Date.now() / 1000 - ts, 0) / 60);
+        return m < 1 ? tr("just now", "刚刚") : m < 60 ? tr(`${m} min ago`, `${m} 分钟前`)
+          : m < 1440 ? tr(`${Math.round(m / 60)} h ago`, `${Math.round(m / 60)} 小时前`)
+            : tr(`${Math.round(m / 1440)} d ago`, `${Math.round(m / 1440)} 天前`);
+      };
+      const clock = (since) => {
+        const t = Math.max(0, Math.floor(Date.now() / 1000 - since));
+        const pad = (n) => String(n).padStart(2, "0");
+        return t < 60 ? `${t}s` : t < 3600 ? `${Math.floor(t / 60)}:${pad(t % 60)}`
+          : `${Math.floor(t / 3600)}:${pad(Math.floor(t / 60) % 60)}:${pad(t % 60)}`;
+      };
+      const doingText = (d) => !d ? tr("Working in another window", "在另一个窗口中运行")
+        : { thinking: tr("Working", "工作中"), writing: tr("Writing a reply", "正在写回复"),
+          retrying: tr("Retrying…", "正在重试…"), compacting: tr("Compacting the context…", "正在压缩上下文…"),
+          tool: tr(`Using ${d.text}…`, `正在使用 ${d.text}…`) }[d.kind] || d.text || tr("Working…", "运行中…");
+      const statusText = (item) => item.busy ? tr("Running", "运行中")
+        : ({ replied: tr("Done", "已完成"), done: tr("Done", "已完成"),
+          error: tr("Failed", "失败"), failed: tr("Failed", "失败"), interrupted: tr("Interrupted", "已中断"),
+          stopped_usage_limit: tr("Usage limit", "达到用量上限"),
+          stopped_max_turns: tr("Turn limit", "达到轮次上限"),
+          stopped_max_cost: tr("Cost limit", "达到费用上限") })[item.status]
+          || (item.status ? item.status.replace(/_/g, " ") : tr("Idle", "空闲"));
+
+      const currentMission = () => store.items.find((m) => m.id === store.active) || null;
+      const byId = () => new Map(sessions.map((item) => [item.id, item]));
+
+      const wrap = el("div", "mission-board-wrap");
+      const bar = el("div", "mission-bar");
+      const tabs = el("div", "wb-tabs mission-tabs");
+      const barActions = el("div", "mission-bar-actions");
+      bar.append(tabs, barActions);
+
+      const content = el("div", "mission-content");
+      const pickerHost = el("div", "mission-picker-host");
+      pickerHost.hidden = true;
+      const grid = el("div", "mission-grid");
+      content.append(pickerHost, grid);
+
+      const composer = el("form", "mission-composer");
+      composer.autocomplete = "off";
+      const composerTop = el("div", "mission-composer-top");
+      const modeTabs = el("div", "wb-tabs mission-mode");
+      const targetNote = el("span", "mission-target-note");
+      composerTop.append(modeTabs, targetNote);
+      const composerRow = el("div", "mission-composer-row");
+      const promptInput = el("textarea", "mission-input");
+      promptInput.rows = 2;
+      promptInput.setAttribute("aria-label", tr("Mission message", "任务板消息"));
+      const sendBtn = el("button", "btn ink mission-send");
+      sendBtn.type = "submit";
+      composerRow.append(promptInput, sendBtn);
+      composer.append(composerTop, composerRow);
+
+      wrap.append(bar, content, composer);
+      body.replaceChildren(wrap);
+
+      const makePrStrip = (item) => {
+        if (!Array.isArray(item.prs) || !item.prs.length) return null;
+        const strip = el("button", "pr-strip mission-prs");
+        strip.type = "button";
+        const summary = [...item.prs].reverse().map((pr) => `#${pr.number} ${prMeta(pr).label}`).join(" · ");
+        strip.title = summary;
+        strip.setAttribute("aria-label", `${tr("Pull requests", "拉取请求")}: ${summary}`);
+        const shown = item.prs.slice(-3), extra = item.prs.length - shown.length;
+        for (const pr of shown) {
+          const m = prMeta(pr);
+          const ico = el("span", `pr-ico ${m.cls}`);
+          ico.append(icon(m.glyph));
+          strip.append(ico);
+        }
+        if (extra > 0) strip.append(el("span", "pr-more", `+${extra}`));
+        strip.addEventListener("click", (event) => {
+          event.stopPropagation();
+          openPrPopover(strip, item.prs, item);
+        });
+        return strip;
+      };
+
+      const startPicker = (mission = null) => {
+        editing = {
+          id: mission ? mission.id : null,
+          name: mission ? mission.name : "",
+          picked: new Set(mission ? mission.sessions : []),
+          query: "",
+        };
+        drawAll();
+        pickerHost.querySelector(".mission-name-input")?.focus();
+      };
+
+      const drawBar = () => {
+        tabs.replaceChildren();
+        for (const m of store.items) {
+          const tab = el("button", "btn" + (m.id === store.active && !editing ? " on" : ""), m.name);
+          tab.type = "button";
+          tab.dataset.mission = m.id;
+          tab.append(el("span", "count", String(m.sessions.length)));
+          tab.addEventListener("click", () => {
+            editing = null;
+            store = writeStore({ ...store, active: m.id });
+            cards.clear();
+            grid.replaceChildren();
+            drawAll();
+          });
+          tabs.append(tab);
+        }
+        const addBtn = el("button", "btn mission-new", tr("+ New mission", "+ 新建任务"));
+        addBtn.type = "button";
+        addBtn.addEventListener("click", () => startPicker(null));
+        tabs.append(addBtn);
+
+        barActions.replaceChildren();
+        const mission = currentMission();
+        if (mission && !editing) {
+          const editBtn = el("button", "btn mission-edit", tr("Edit sessions", "编辑会话"));
+          editBtn.type = "button";
+          editBtn.addEventListener("click", () => startPicker(mission));
+          const renameBtn = iconButton("pencil", tr("Rename mission", "重命名任务"), async () => {
+            const name = await askText(tr("Rename mission", "重命名任务"),
+              tr("A short name for this mission.", "为这个任务板起一个简短名称。"),
+              mission.name, { action: tr("Rename", "重命名") });
+            if (!name) return;
+            store = writeStore({
+              ...store,
+              items: store.items.map((m) => (m.id === mission.id ? { ...m, name } : m)),
+            });
+            drawAll();
+          }, "mission-rename");
+          const delBtn = iconButton("trash", tr("Delete mission", "删除任务"), async () => {
+            if (!await danger(tr("Delete this mission?", "删除此任务？"),
+              tr(`“${mission.name}” will be removed from the board. The sessions themselves stay intact.`,
+                `“${mission.name}”将从任务板移除，会话本身不会被删除。`),
+              tr("Delete", "删除"))) return;
+            const remaining = store.items.filter((m) => m.id !== mission.id);
+            store = writeStore({ active: remaining[0]?.id || null, items: remaining });
+            cards.clear();
+            grid.replaceChildren();
+            drawAll();
+          }, "mission-delete");
+          barActions.append(editBtn, renameBtn, delBtn);
+        }
+      };
+
+      const drawPicker = () => {
+        if (!editing) {
+          pickerHost.hidden = true;
+          pickerHost.replaceChildren();
+          return;
+        }
+        pickerHost.hidden = false;
+        const form = el("form", "mission-picker");
+        form.autocomplete = "off";
+        const headingNode = el("h3", "", editing.id ? tr("Edit mission", "编辑任务")
+          : tr("New mission", "新建任务"));
+        const nameInput = textBox(editing.name, "text", tr("Mission name (e.g. Auth & Billing)",
+          "任务名称（如：认证与计费）"));
+        nameInput.className = "mission-name-input";
+        nameInput.setAttribute("aria-label", tr("Mission name", "任务名称"));
+        nameInput.addEventListener("input", () => { editing.name = nameInput.value; updateSave(); });
+
+        const filterInput = textBox(editing.query, "search", tr("Filter sessions by title, project or branch…",
+          "按标题、项目或分支筛选会话…"));
+        filterInput.className = "mission-filter-input";
+        filterInput.setAttribute("aria-label", tr("Filter sessions", "筛选会话"));
+
+        const list = el("div", "mission-pick-list");
+        const footer = el("div", "mission-pick-foot");
+        const countNote = el("span", "mission-pick-count");
+        const cancelBtn = el("button", "btn", tr("Cancel", "取消"));
+        cancelBtn.type = "button";
+        cancelBtn.hidden = !store.items.length;
+        cancelBtn.addEventListener("click", () => { editing = null; drawAll(); });
+        const saveBtn = el("button", "btn ink mission-save", editing.id ? tr("Save changes", "保存更改")
+          : tr("Create mission", "创建任务"));
+        saveBtn.type = "submit";
+        footer.append(countNote, cancelBtn, saveBtn);
+
+        const updateSave = () => {
+          const n = editing.picked.size;
+          countNote.textContent = n < 2
+            ? tr(`${n} selected — pick at least 2 sessions`, `已选 ${n} 个 — 请至少选择 2 个会话`)
+            : tr(`${n} sessions selected`, `已选 ${n} 个会话`);
+          saveBtn.disabled = n < 2;
+        };
+
+        const drawOptions = () => {
+          const q = editing.query.trim().toLowerCase();
+          const filtered = sessions.filter((item) => {
+            if (!q) return true;
+            return [item.title, item.project, item.branch, item.id]
+              .some((v) => String(v || "").toLowerCase().includes(q));
+          });
+          list.replaceChildren();
+          if (!filtered.length) {
+            list.append(el("p", "lede", sessions.length
+              ? tr("No sessions match that filter.", "没有匹配的会话。")
+              : tr("Start at least two sessions to group them into a mission.",
+                "请先开始至少两个会话，再将它们编入任务。")));
+            return;
+          }
+          for (const item of filtered) {
+            const row = el("label", "mission-pick-row" + (editing.picked.has(item.id) ? " checked" : ""));
+            const cb = el("input");
+            cb.type = "checkbox";
+            cb.value = item.id;
+            cb.checked = editing.picked.has(item.id);
+            cb.addEventListener("change", () => {
+              if (cb.checked) editing.picked.add(item.id);
+              else editing.picked.delete(item.id);
+              row.classList.toggle("checked", cb.checked);
+              updateSave();
+            });
+            const kind = item.busy ? "working" : failed(item) ? "failed" : unread(item) ? "unread" : "idle";
+            const dot = el("span", `act-dot ${kind}`);
+            const info = el("span", "mission-pick-info");
+            const title = el("span", "mission-pick-title", item.title || tr("(no title)", "（无标题）"));
+            const project = item.project === "No project" ? tr("Conversation", "对话") : item.project;
+            const sub = el("span", "mission-pick-sub", [project, item.branch, statusText(item)]
+              .filter(Boolean).join(" · "));
+            info.append(title, sub);
+            row.append(cb, dot, info);
+            list.append(row);
+          }
+        };
+
+        filterInput.addEventListener("input", () => { editing.query = filterInput.value; drawOptions(); });
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          if (editing.picked.size < 2) return;
+          const fallbackName = tr(`Mission ${store.items.length + 1}`, `任务 ${store.items.length + 1}`);
+          const name = editing.name.trim() || fallbackName;
+          const picked = [...editing.picked];
+          if (editing.id) {
+            store = writeStore({
+              ...store,
+              items: store.items.map((m) => (m.id === editing.id ? { ...m, name, sessions: picked } : m)),
+            });
+          } else {
+            const id = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+            store = writeStore({
+              active: id,
+              items: [...store.items, { id, name, sessions: picked, created: Math.floor(Date.now() / 1000) }],
+            });
+          }
+          editing = null;
+          cards.clear();
+          grid.replaceChildren();
+          drawAll();
+        });
+
+        drawOptions();
+        updateSave();
+        form.append(headingNode, nameInput, filterInput, list, footer);
+        pickerHost.replaceChildren(form);
+      };
+
+      const makeCard = (sid) => {
+        const card = el("article", "mission-card");
+        card.dataset.id = sid;
+        const head = el("div", "mission-card-head");
+        const dot = el("span", "act-dot");
+        const status = el("span", "mission-card-status");
+        const time = el("span", "mission-card-time");
+        const remove = el("button", "icon mission-card-remove");
+        remove.type = "button";
+        remove.title = tr("Remove from mission", "从任务移除");
+        remove.setAttribute("aria-label", remove.title);
+        remove.append(icon("close"));
+        remove.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const mission = currentMission();
+          if (!mission) return;
+          const nextIds = mission.sessions.filter((id) => id !== sid);
+          if (nextIds.length < 2) {
+            toast(tr("A mission keeps at least 2 sessions. Use Delete to remove it.",
+              "任务至少保留 2 个会话，如需移除请删除任务。"));
+            return;
+          }
+          store = writeStore({
+            ...store,
+            items: store.items.map((m) => (m.id === mission.id ? { ...m, sessions: nextIds } : m)),
+          });
+          cards.get(sid)?.remove();
+          cards.delete(sid);
+          drawBar();
+          drawComposer();
+        });
+        head.append(dot, status, time, remove);
+
+        const title = el("div", "mission-card-title");
+        const meta = el("div", "mission-card-meta");
+        const now = el("div", "mission-card-now");
+        const actions = el("div", "mission-card-actions");
+        card.append(head, title, meta, now, actions);
+        card.addEventListener("click", (event) => {
+          if (!event.target.closest("button") && byId().has(sid)) openSession(sid);
+        });
+        return card;
+      };
+
+      const fillCard = (card, sid, item) => {
+        const [head, title, meta, now, actions] = card.children;
+        const [dot, status, time] = head.children;
+        if (!item) {
+          card.dataset.kind = "missing";
+          dot.className = "act-dot idle";
+          status.className = "mission-card-status";
+          status.textContent = tr("Unavailable", "不可用");
+          time.replaceChildren();
+          title.textContent = sid;
+          meta.replaceChildren();
+          now.className = "mission-card-now";
+          now.textContent = tr("This session was archived or deleted.", "此会话已被归档或删除。");
+          actions.replaceChildren();
+          return;
+        }
+        const kind = item.busy ? "working" : failed(item) ? "failed" : unread(item) ? "unread" : "idle";
+        card.dataset.kind = kind;
+        dot.className = `act-dot ${kind}`;
+        if (kind === "working" && !dot.style.animationDelay) {
+          dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
+        }
+        status.className = `mission-card-status ${kind}`;
+        status.textContent = statusText(item);
+        if (item.busy) {
+          card.dataset.since = String(item.since || item.updated);
+          time.replaceChildren(el("span", "act-clock", clock(Number(card.dataset.since))));
+        } else {
+          delete card.dataset.since;
+          time.replaceChildren(el("span", "act-ago", ago(item.updated)));
+        }
+        title.textContent = item.title || tr("(no title)", "（无标题）");
+
+        const metaNodes = [];
+        const project = item.project === "No project" ? tr("Conversation", "对话") : item.project;
+        if (project) metaNodes.push(el("span", "mission-project", project));
+        if (item.branch) {
+          const br = el("span", "mission-branch");
+          br.append(icon("gitbranch"), el("span", "", item.branch));
+          metaNodes.push(br);
+        }
+        const prStrip = makePrStrip(item);
+        if (prStrip) metaNodes.push(prStrip);
+        meta.replaceChildren(...metaNodes);
+
+        if (item.busy) {
+          const d = item.doing, raw = d?.kind === "command" && !d.label;
+          now.className = "mission-card-now act-now" + (raw ? " cmd" : "");
+          now.replaceChildren(...(raw ? [icon("prompt"), el("code", "", d.text)]
+            : [el("span", "shimmer", d?.label || doingText(d))]));
+          now.title = raw ? d.text : d?.label || "";
+        } else {
+          now.className = "mission-card-now act-now" + (failed(item) ? " bad" : "");
+          now.title = item.summary || "";
+          now.textContent = item.summary
+            ? (failed(item) ? `${statusText(item)}: ${item.summary}` : item.summary)
+            : statusText(item);
+        }
+
+        const actionKey = item.busy ? "busy" : failed(item) ? "failed" : "idle";
+        if (card.dataset.actionKey !== actionKey) {
+          card.dataset.actionKey = actionKey;
+          actions.replaceChildren();
+          const openBtn = el("button", "btn mission-open", tr("Open", "打开"));
+          openBtn.type = "button";
+          openBtn.addEventListener("click", () => openSession(item.id));
+          actions.append(openBtn);
+          if (item.busy) {
+            const stopBtn = el("button", "btn mission-stop", tr("Stop", "停止"));
+            stopBtn.type = "button";
+            stopBtn.addEventListener("click", guard(async () => {
+              stopBtn.disabled = true;
+              stopBtn.textContent = tr("Stopping…", "正在停止…");
+              await api(`/api/sessions/${item.id}/interrupt`, {});
+            }));
+            actions.append(stopBtn);
+          } else if (failed(item)) {
+            const resumeBtn = el("button", "btn mission-resume", tr("Resume", "继续"));
+            resumeBtn.type = "button";
+            resumeBtn.addEventListener("click", guard(async () => {
+              resumeBtn.disabled = true;
+              resumeBtn.textContent = tr("Resuming…", "正在继续…");
+              try {
+                await api(`/api/sessions/${item.id}/message`, { text: RESUME_TEXT });
+                toast(tr("Resumed session", "已继续会话"));
+                await load();
+              } catch (err) {
+                resumeBtn.disabled = false;
+                resumeBtn.textContent = tr("Resume", "继续");
+                throw err;
+              }
+            }));
+            actions.append(resumeBtn);
+          }
+        }
+      };
+
+      const drawGrid = () => {
+        const mission = currentMission();
+        if (editing) {
+          grid.hidden = true;
+          return;
+        }
+        grid.hidden = false;
+        if (!mission) {
+          cards.clear();
+          grid.replaceChildren(panelEmpty("board", tr("No missions yet", "还没有任务板"),
+            tr("Group 2 or more active or recent sessions to monitor them side-by-side, broadcast updates, "
+              + "or launch a Coordinator over them.",
+              "将 2 个或更多活跃或最近的会话编入任务，并排查看状态、广播消息或启动协调会话。"),
+            button(tr("Create mission", "创建任务"), () => startPicker(null), "ink")));
+          return;
+        }
+        const map = byId();
+        const wanted = new Set(mission.sessions);
+        for (const [id, card] of cards) {
+          if (!wanted.has(id)) { card.remove(); cards.delete(id); }
+        }
+        // Remove empty placeholder if present before inserting real cards.
+        grid.querySelector(".panel-empty")?.remove();
+        let at = null;
+        for (const sid of mission.sessions) {
+          let card = cards.get(sid);
+          if (!card) { card = makeCard(sid); cards.set(sid, card); }
+          fillCard(card, sid, map.get(sid) || null);
+          const next = at ? at.nextElementSibling : grid.firstElementChild;
+          if (next !== card) grid.insertBefore(card, next);
+          at = card;
+        }
+      };
+
+      const liveTargets = () => {
+        const mission = currentMission();
+        if (!mission) return [];
+        const map = byId();
+        return mission.sessions.map((id) => map.get(id)).filter(Boolean);
+      };
+
+      const drawComposer = () => {
+        const mission = currentMission();
+        composer.hidden = !mission || Boolean(editing);
+        if (composer.hidden) return;
+        const targets = liveTargets();
+        const n = targets.length;
+        modeTabs.replaceChildren();
+        for (const [key, en, cn] of [["broadcast", "Broadcast", "广播"],
+          ["coordinator", "Coordinator", "协调会话"]]) {
+          const b = el("button", "btn" + (mode === key ? " on" : ""), tr(en, cn));
+          b.type = "button";
+          b.dataset.mode = key;
+          b.addEventListener("click", () => { mode = key; drawComposer(); promptInput.focus(); });
+          modeTabs.append(b);
+        }
+        if (mode === "broadcast") {
+          targetNote.textContent = tr(`Sends to ${n} ${n === 1 ? "session" : "sessions"}`,
+            `发送到 ${n} 个会话`);
+          promptInput.placeholder = tr(`Broadcast a message to all ${n} sessions in “${mission.name}”…`,
+            `向“${mission.name}”中的全部 ${n} 个会话广播消息…`);
+          sendBtn.textContent = tr(`Broadcast (${n})`, `广播 (${n})`);
+        } else {
+          targetNote.textContent = tr(`New session over ${n} ${n === 1 ? "session" : "sessions"}`,
+            `针对 ${n} 个会话新建协调会话`);
+          promptInput.placeholder = tr(`Describe what the Coordinator should orchestrate across “${mission.name}”…`,
+            `描述协调会话需要在“${mission.name}”中统筹的目标…`);
+          sendBtn.textContent = tr("Launch Coordinator", "启动协调会话");
+        }
+        sendBtn.disabled = !n;
+      };
+
+      const drawAll = () => { drawBar(); drawPicker(); drawGrid(); drawComposer(); };
+
+      const createCoordinatorSession = async (targets) => {
+        const paths = [...new Set(targets.map((t) => t.project_path).filter(Boolean))];
+        const location = paths.length === 1 ? { cwd: paths[0], worktree: false } : { no_project: true };
+        try {
+          return (await api("/api/sessions", location)).id;
+        } catch (err) {
+          if (location.cwd) return (await api("/api/sessions", { no_project: true })).id;
+          throw err;
+        }
+      };
+
+      const buildCoordinatorPrompt = (mission, targets, goal) => {
+        const lines = [
+          `You are coordinating the Freehand mission "${mission.name}".`,
+          "",
+          "Sessions in this mission:",
+          ...targets.map((t) => {
+            const parts = [
+              `- ${t.id}`,
+              t.title ? `"${t.title}"` : "(no title)",
+              t.project && t.project !== "No project" ? `project: ${t.project}` : "",
+              t.branch ? `branch: ${t.branch}` : "",
+              `status: ${statusText(t)}`,
+              Array.isArray(t.prs) && t.prs.length
+                ? `PRs: ${t.prs.map((pr) => `#${pr.number} (${pr.state || "OPEN"})`).join(", ")}` : "",
+            ].filter(Boolean);
+            return parts.join(" · ");
+          }),
+          "",
+          "Use the `sessions` skill (~/.freehand/skills/sessions/child.py read/send/status/wait) "
+            + "to inspect and coordinate these sessions.",
+          "",
+          "Goal:",
+          goal,
+        ];
+        return lines.join("\n");
+      };
+
+      promptInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          composer.requestSubmit();
+        }
+      });
+
+      composer.addEventListener("submit", guard(async (event) => {
+        event.preventDefault();
+        const textVal = promptInput.value.trim();
+        const mission = currentMission();
+        const targets = liveTargets();
+        if (!textVal || !mission || !targets.length) return;
+        sendBtn.disabled = true;
+        try {
+          if (mode === "broadcast") {
+            const results = await Promise.allSettled(
+              targets.map((t) => api(`/api/sessions/${t.id}/message`, { text: textVal })),
+            );
+            const ok = results.filter((r) => r.status === "fulfilled").length;
+            if (!ok) {
+              const firstErr = results.find((r) => r.status === "rejected");
+              throw firstErr?.reason || new Error(tr("Could not broadcast message.", "无法广播消息。"));
+            }
+            promptInput.value = "";
+            toast(ok === targets.length
+              ? tr(`Broadcast sent to ${ok} sessions`, `已向 ${ok} 个会话广播`)
+              : tr(`Broadcast sent to ${ok} of ${targets.length} sessions`,
+                `已向 ${ok} / ${targets.length} 个会话广播`));
+            await load();
+          } else {
+            const coordId = await createCoordinatorSession(targets);
+            await api(`/api/sessions/${coordId}/title`, { title: `Coordinator: ${mission.name}` });
+            const prompt = buildCoordinatorPrompt(mission, targets, textVal);
+            await api(`/api/sessions/${coordId}/message`, { text: prompt });
+            promptInput.value = "";
+            await loadOverview();
+            toast(tr("Coordinator session launched", "已启动协调会话"));
+            await openSession(coordId);
+          }
+        } finally {
+          drawComposer();
+        }
+      }));
+
+      const load = async () => {
+        const data = await request("tasks");
+        if (!active(body)) return;
+        sessions = data.items || [];
+        if (!editing) drawAll();
+      };
+
+      await load();
+      if (!active(body)) return;
+      let tick = 0;
+      const timer = setInterval(() => {
+        if (!active(body)) { clearInterval(timer); return; }
+        for (const card of cards.values()) {
+          const clockNode = card.querySelector(".act-clock");
+          if (clockNode && card.dataset.since) clockNode.textContent = clock(Number(card.dataset.since));
         }
         if (++tick % 3 === 0) load().catch(() => {});
       }, 1000);
@@ -2761,6 +3357,11 @@
   const inbox = $("inbox");
   inbox.prepend(activityGlyph());
   inbox.addEventListener("click", () => open("tasks"));
+  const missionsNav = $("missions");
+  if (missionsNav) {
+    missionsNav.prepend(icon("board"));
+    missionsNav.addEventListener("click", () => open("missions"));
+  }
   const storageStatus = el("button", "draft-storage-status");
   storageStatus.textContent = window.freehandStorage?.error || "";
   storageStatus.hidden = !storageStatus.textContent;
