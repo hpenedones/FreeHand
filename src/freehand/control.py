@@ -148,7 +148,10 @@ def history(d: Path) -> list[dict[str, Any]]:
         elif k == "turn_end":
             out.append({"type": "turn_end", "status": e["status"], "summary": e["summary"], "at": e.get("ts")})
         elif k == "changes":
-            out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
+            item = {"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")}
+            if e.get("scope"):
+                item["scope"] = e["scope"]
+            out.append(item)
         elif k in ("bash", "apply_patch", "view_image"):
             r = e.get("result") or {}
             args = e["args"] if "_truncated" not in e["args"] else {"command": e["args"]["_truncated"]}
@@ -694,6 +697,7 @@ class Controller:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
         # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
+        start_git = self._git_head()
         ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)
         self._last_snap = ready
         self.agent.tools_gate = ready
@@ -740,7 +744,7 @@ class Controller:
                                for _, parts in pending for p in parts]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
             if ready.is_set() and self._turn_tools > 0:
-                self.report_changes(snap.get("commit"))
+                self.report_changes(snap.get("commit"), start_git)
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
                                        "not_sent": dropped, "give_back": list(self.queued),
@@ -756,13 +760,13 @@ class Controller:
             return False
         except Exception as exc:  # noqa: BLE001
             ready.wait()
-            self.report_changes(snap.get("commit"))
+            self.report_changes(snap.get("commit"), start_git)
             self.emit({"type": "turn_end", "status": "error", "summary": repr(exc)})
             return False
         finally:
             self.agent.tools_gate = None
         ready.wait()
-        self.report_changes(snap.get("commit"))
+        self.report_changes(snap.get("commit"), start_git)
         elapsed_s = round(time.time() - t0, 1)
         self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
                    "elapsed_s": elapsed_s})
@@ -773,7 +777,16 @@ class Controller:
             threading.Thread(target=self.name, name="freehand-title", daemon=True).start()
         return status in ("replied", "done")
 
-    def report_changes(self, commit: str | None) -> None:
+    def _git_head(self) -> tuple[str, str]:
+        from freehand import gitflow
+        from freehand.workbench import WorkbenchError, git_root
+        try:
+            root = git_root(self.cwd)
+        except WorkbenchError:
+            return "", ""
+        return gitflow._try(root, "branch", "--show-current"), gitflow._try(root, "rev-parse", "HEAD")
+
+    def report_changes(self, commit: str | None, start_git: tuple[str, str] = ("", "")) -> None:
         """After a turn: which files it changed, kept in the journal so the conversation shows it again later."""
         if not commit or self.snaps.disabled:
             return
@@ -782,9 +795,28 @@ class Controller:
             self.snaps.finish(commit, found["to"])
         except SnapshotError:
             return
-        if found["files"]:
-            self.agent.journal("changes", files=found["files"][:200], commit=commit, to=found["to"])
-            self.emit({"type": "changes", "files": found["files"][:200], "commit": commit, "to": found["to"]})
+        files = found["files"]
+        scope = ""
+        if start_git[1]:
+            end_branch, end_sha = self._git_head()
+            if end_sha and (end_branch != start_git[0] or end_sha != start_git[1]):
+                from freehand import gitflow
+                from freehand.workbench import WorkbenchError, git, git_root
+                rebased = end_branch != start_git[0]
+                if not rebased:
+                    try:
+                        git(git_root(self.cwd), "merge-base", "--is-ancestor", start_git[1], end_sha)
+                    except WorkbenchError:
+                        rebased = True
+                if rebased:
+                    # A mid-turn branch switch or rebase makes the filesystem snapshot diff include the base switch.
+                    bd = gitflow.branch_diff(self.cwd, max_chars=0)
+                    if not bd.get("off"):
+                        files, scope = bd["files"], "branch"
+        if files:
+            extra = {"scope": scope} if scope else {}
+            self.agent.journal("changes", files=files[:200], commit=commit, to=found["to"], **extra)
+            self.emit({"type": "changes", "files": files[:200], "commit": commit, "to": found["to"], **extra})
 
     def messages(self) -> list[dict[str, Any]]:
         try:

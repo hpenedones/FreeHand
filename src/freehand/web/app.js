@@ -1194,7 +1194,8 @@ function filesChip(ev) {
   chip.type = "button";
   chip.append(icon("pencil"), el("span", "", plural(ev.files.length, "file") + " changed"),
               el("span", "plus", `+${added}`), el("span", "minus", `−${deleted}`));
-  chip.addEventListener("click", () => showChanges(ev.commit, ev.to));
+  chip.addEventListener("click", () => (ev.scope === "branch"
+    ? showChanges(null, null, false, "branch") : showChanges(ev.commit, ev.to)));
   return chip;
 }
 

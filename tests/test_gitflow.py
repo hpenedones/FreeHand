@@ -331,3 +331,38 @@ def test_archiving_session_automatically_cleans_up_clean_worktree(client):
     assert status == 200
     assert not wt_dir.exists()
     assert "feat/auto-clean" not in run("branch", "--list").stdout
+
+
+def test_report_changes_uses_branch_diff_after_mid_turn_branch_switch(client):
+    import os
+    import subprocess
+
+    sid = create(client)
+    c = client.hub.controller(sid)
+    root = c.cwd
+    env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@e.st",
+           "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@e.st"}
+    run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, env=env, capture_output=True)
+    run("init", "-b", "main")
+    for i in range(5):
+        (root / f"base_{i}.txt").write_text(f"v1-{i}\n")
+    run("add", ".")
+    run("commit", "-m", "initial")
+    run("checkout", "-b", "old-branch")
+    for i in range(5):
+        (root / f"base_{i}.txt").write_text(f"old-{i}\n")
+    run("add", ".")
+    run("commit", "-m", "old branch changes")
+
+    # Turn starts on old-branch, then switches to a new branch from main and edits 1 file
+    start_git = c._git_head()
+    commit = c.snaps.checkpoint("switch and edit")
+    run("checkout", "-b", "feat/clean-fix", "main")
+    (root / "fix.txt").write_text("only real edit\n")
+    events = []
+    orig_emit = c.emit
+    c.emit = lambda ev: (events.append(ev), orig_emit(ev))[1]
+    c.report_changes(commit, start_git)
+    change_ev = next(e for e in events if e.get("type") == "changes")
+    assert change_ev.get("scope") == "branch"
+    assert [f["path"] for f in change_ev["files"]] == ["fix.txt"]
