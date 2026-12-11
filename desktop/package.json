@@ -11,6 +11,7 @@
     "start": "electron .",
     "smoke": "FREEHAND_DESKTOP_SMOKE=1 electron .",
     "app": "npm run bundle:cli && node scripts/dev-app.js",
+    "setup:cert": "sh scripts/setup-dev-cert.sh",
     "dist": "npm run bundle:cli && electron-builder",
     "bundle:cli": "sh scripts/bundle-cli.sh",
     "test:build-deps": "node ../tests/desktop_build_dependencies.js",
