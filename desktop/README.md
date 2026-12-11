@@ -133,6 +133,8 @@ npm run dist                # bundle CLI, then installers
 `bundle:cli` uses PyInstaller and collects only package code/resources, never a user's home or credentials.
 `npm run app` supplies development-only signing flags via `scripts/dev-app.js`. `npm run dist` does not use them:
 release installers keep hardened runtime and notarization enabled. Do not distribute a development build as a release.
+On macOS, run `npm run setup:cert` once to install a trusted self-signed `Freehand Local Dev` certificate in your
+login keychain so local rebuilds keep a stable signing identity and macOS preserves Screen Recording permissions.
 
 ### Release and update channels
 
