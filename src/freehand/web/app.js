@@ -2005,7 +2005,8 @@ function showEvent(ev) {
       }
       break;
     }
-    case "flags":                                     // pinned or archived in another tab
+    case "flags":                                     // pinned, archived, or moved in another tab
+      if (ev.state && "project" in ev.state) view.cwd = ev.state.project ?? null;
       setState(ev.state);
       break;
     case "interrupt": {
@@ -3358,6 +3359,7 @@ function sessionRow(s, meta, tree = null) {
     if (sourceId && sourceId === s.id) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    if (dropTargetProject) { dropTargetProject.classList.remove("drop-target"); dropTargetProject = null; }
     if (dropTargetRow !== row) {
       if (dropTargetRow) dropTargetRow.classList.remove("drop-target");
       dropTargetRow = row;
@@ -3401,6 +3403,7 @@ function sessionRow(s, meta, tree = null) {
 
 function projectHead(p, open) {
   const head = el("div", "proj-head");
+  head.dataset.projectPath = p.path;
   head.setAttribute("role", "button");
   head.tabIndex = 0;
   head.title = short(p.path) + (p.missing ? " (this folder is gone)" : "");
@@ -3455,6 +3458,42 @@ function projectHead(p, open) {
   head.addEventListener("keydown", (event) => {
     if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); fold(); }
   });
+  if (!p.missing) {
+    head.addEventListener("dragover", (event) => {
+      const types = [...(event.dataTransfer?.types || [])];
+      const isSessionDrag = Boolean(draggedSession) || types.includes(SESSION_DRAG_MIME);
+      if (!isSessionDrag) return;
+      const source = draggedSession
+        || allOverviewSessions().get(event.dataTransfer?.getData(SESSION_DRAG_MIME) || "");
+      if (source && (source.project_path ?? null) === p.path) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      if (dropTargetProject !== head) {
+        if (dropTargetProject) dropTargetProject.classList.remove("drop-target");
+        if (dropTargetRow) { dropTargetRow.classList.remove("drop-target"); dropTargetRow = null; }
+        dropTargetProject = head;
+        head.classList.add("drop-target");
+      }
+    });
+    head.addEventListener("dragleave", (event) => {
+      if (event.relatedTarget && head.contains(event.relatedTarget)) return;
+      if (dropTargetProject === head) dropTargetProject = null;
+      head.classList.remove("drop-target");
+    });
+    head.addEventListener("drop", (event) => {
+      const types = [...(event.dataTransfer?.types || [])];
+      const rawId = draggedSession?.id
+        || (types.includes(SESSION_DRAG_MIME) ? event.dataTransfer.getData(SESSION_DRAG_MIME) : "");
+      if (!rawId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const source = (draggedSession?.id === rawId ? draggedSession : null) || allOverviewSessions().get(rawId);
+      draggedSession = null;
+      clearSessionDropVisuals();
+      if (!source || (source.project_path ?? null) === p.path) return;
+      void moveSessionToProject(source.id, p.path, p.name);
+    });
+  }
   return head;
 }
 
@@ -4098,9 +4137,10 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
                                                                                          !flags.pinned)]]),
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
     ...(flags.worktree && !flags.busy ? [["Clean up worktree…", () => cleanupWorktree(id, flags.branch)]] : []),
-    [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
+    ["More actions…", () => popMenu(anchor, [
       ...extra,
       ["Handoff to fresh session", () => { void handoffSession(id); }],
+      ["Move to project…", () => pickProjectForSession(id, flags)],
       ["Export as a web page", () => { void exportSession(id); }],
       ["Export as Markdown", () => { void exportSession(id, "md"); }],
     ])],
@@ -4148,6 +4188,7 @@ const detachSession = guard(async (id) => {
 const SESSION_DRAG_MIME = "application/x-freehand-session";
 let draggedSession = null;
 let dropTargetRow = null;
+let dropTargetProject = null;
 
 function allOverviewSessions() {
   const byId = new Map();
@@ -4176,10 +4217,55 @@ function isSessionDescendant(ancestorId, candidateId) {
 
 function clearSessionDropVisuals() {
   if (dropTargetRow) { dropTargetRow.classList.remove("drop-target"); dropTargetRow = null; }
-  for (const r of document.querySelectorAll("#sessions .row.drop-target, #sessions .row.dragging")) {
+  if (dropTargetProject) { dropTargetProject.classList.remove("drop-target"); dropTargetProject = null; }
+  for (const r of document.querySelectorAll(
+    "#sessions .row.drop-target, #sessions .row.dragging, #sessions .proj-head.drop-target"
+  )) {
     r.classList.remove("drop-target", "dragging");
   }
 }
+
+function sessionProjectPath(id, flags = {}) {
+  if ("project_path" in flags) return flags.project_path ?? null;
+  if (id === view.session && view.state && "project" in view.state) return view.state.project ?? null;
+  const row = allOverviewSessions().get(id);
+  return row ? (row.project_path ?? null) : null;
+}
+
+const moveSessionToProject = guard(async (id, path, label = "") => {
+  const data = await api(`/api/sessions/${id}/project`, { path });
+  if (id === view.session && data.state) {
+    view.cwd = data.state.project ?? null;
+    setState(data.state);
+  }
+  if (path && view.folded.delete(path)) keep("folded", [...view.folded]);
+  await loadOverview();
+  const name = label || (path ? baseName(path) : "Conversations");
+  toast(`Moved to ${name}`);
+});
+
+const pickProjectForSession = guard(async (id, flags = {}) => {
+  const current = sessionProjectPath(id, flags);
+  const projects = (view.overview?.projects || []).filter((p) => !p.missing && p.path !== current);
+  const options = projects.map((p) => ({ value: p.path, label: p.name, detail: short(p.path) }));
+  if (current !== null) {
+    options.push({ value: "", label: "No project (Conversations)", detail: "Move out of project folder" });
+  }
+  if (!options.length) {
+    toast("No other projects available");
+    return;
+  }
+  const picked = await choose(
+    "Move to project",
+    "Choose a project folder for this session. Its working directory will update to match.",
+    options,
+  );
+  if (picked === null) return;
+  const targetPath = picked === "" ? null : picked;
+  const targetName = picked === "" ? "Conversations"
+    : (projects.find((p) => p.path === picked)?.name || baseName(picked));
+  await moveSessionToProject(id, targetPath, targetName);
+});
 
 function shortSessionLabel(s, max = 28) {
   const raw = (s?.title || s?.id || "session").trim();

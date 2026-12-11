@@ -1563,3 +1563,71 @@ def test_svg_image_file_is_served_with_sandbox_csp(project):
         assert resp.headers.get("Content-Type") == "image/svg+xml"
         assert "sandbox" in (resp.headers.get("Content-Security-Policy") or "")
         assert b"<svg" in resp.read()
+
+
+def test_move_session_to_project(project, tmp_path):
+    proj_a = (tmp_path / "proj-a").resolve()
+    proj_b = (tmp_path / "proj-b").resolve()
+    unlisted = (tmp_path / "unlisted").resolve()
+    for folder in (proj_a, proj_b, unlisted):
+        folder.mkdir()
+    not_a_dir = tmp_path / "plain.txt"
+    not_a_dir.write_text("hi", encoding="utf-8")
+    project.request("/api/trust", {"cwd": str(proj_a), "trusted": True})
+    project.request("/api/projects", {"path": str(proj_b)})
+
+    # Start a no-project session (Conversations)
+    status, created = project.request("/api/sessions", {"no_project": True})
+    assert status == 200, created
+    sid = created["id"]
+    d = session.sessions_dir() / sid
+    c = project.hub.controller(sid)
+    assert c.state()["project"] is None
+
+    # Invalid targets: missing path, file instead of directory, untrusted unlisted folder
+    assert project.request(f"/api/sessions/{sid}/project", {"path": str(tmp_path / "missing")})[0] == 400
+    assert project.request(f"/api/sessions/{sid}/project", {"path": str(not_a_dir)})[0] == 400
+    status, untrusted = project.request(f"/api/sessions/{sid}/project", {"path": str(unlisted)})
+    assert status == 409 and untrusted["code"] == "needs_trust"
+
+    # Busy or locked-elsewhere session is refused with 409
+    c.busy = True
+    try:
+        assert project.request(f"/api/sessions/{sid}/project", {"path": str(proj_a)})[0] == 409
+    finally:
+        c.busy = False
+    c.elsewhere = True
+    try:
+        assert project.request(f"/api/sessions/{sid}/project", {"path": str(proj_a)})[0] == 409
+    finally:
+        c.elsewhere = False
+
+    # Move from Conversations into proj_a; verify session.json, config.json, controller, and emitted flags event
+    events = []
+    c.listeners.append(events.append)
+    status, moved = project.request(f"/api/sessions/{sid}/project", {"path": str(proj_a)})
+    assert status == 200, moved
+    assert moved["state"]["project"] == str(proj_a)
+    assert moved["state"]["cwd"] == str(proj_a)
+    assert c.cwd == proj_a and c.agent.cfg["workdir"] == str(proj_a)
+    assert json.loads((d / "session.json").read_text(encoding="utf-8"))["project"] == str(proj_a)
+    assert json.loads((d / "config.json").read_text(encoding="utf-8"))["workdir"] == str(proj_a)
+    assert any(ev.get("type") == "flags" and ev["state"]["project"] == str(proj_a) for ev in events)
+
+    # Seed worktree metadata on proj_a, then move to listed proj_b: old worktree metadata is cleared
+    meta = json.loads((d / "session.json").read_text(encoding="utf-8"))
+    meta["worktree"] = {"branch": "feat/old", "base": "main"}
+    session._atomic_write_json(d / "session.json", meta)
+    status, moved_b = project.request(f"/api/sessions/{sid}/project", {"path": str(proj_b)})
+    assert status == 200, moved_b
+    assert moved_b["state"]["project"] == str(proj_b)
+    assert moved_b["state"]["worktree"] is False
+    assert "worktree" not in json.loads((d / "session.json").read_text(encoding="utf-8"))
+
+    # Move back to Conversations (path: None)
+    status, loose = project.request(f"/api/sessions/{sid}/project", {"path": None})
+    assert status == 200, loose
+    assert loose["state"]["project"] is None
+    assert loose["state"]["cwd"].endswith(f"/workspaces/{sid}")
+    assert str(c.cwd) == loose["state"]["cwd"]
+    assert json.loads((d / "config.json").read_text(encoding="utf-8"))["workdir"] == loose["state"]["cwd"]
