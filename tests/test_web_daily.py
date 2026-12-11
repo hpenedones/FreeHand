@@ -486,3 +486,55 @@ def test_mermaid_code_block_renders_svg_diagram_with_source_toggle(daily):
     daily.eval("log.querySelector('.code.mermaid-block [data-preview]').click()")
     assert daily.eval("log.querySelector('.code.mermaid-block').classList.contains('show-preview')")
     assert not daily.exceptions
+
+
+def test_handoff_to_fresh_session_from_menu_palette_and_slash_command(daily, client, monkeypatch):
+    import json
+    from freehand import session
+
+    summary = "## Goal\nShip handoff.\n\n## Open next steps\nWrite docs."
+    monkeypatch.setattr(session, "handoff_summary", lambda d: summary)
+
+    orig_sid = daily.eval("view.session")
+    session.set_title(session.sessions_dir() / orig_sid, "Long work")
+    daily.eval("openSession(view.session)")
+    daily.wait_for("view.state && view.state.title === 'Long work'")
+
+    # 1. Trigger via #more -> More actions… -> Handoff to fresh session
+    daily.eval("$('more').click()")
+    daily.wait_for("Boolean(document.querySelector('.pop button'))")
+    daily.eval("[...document.querySelectorAll('.pop button')]"
+               ".find(b => b.textContent === 'More actions…').click()")
+    daily.wait_for("[...document.querySelectorAll('.pop button')]"
+                   ".some(b => b.textContent === 'Handoff to fresh session')")
+    daily.eval("[...document.querySelectorAll('.pop button')]"
+               ".find(b => b.textContent === 'Handoff to fresh session').click()")
+    daily.wait_for(f"view.session && view.session !== {json.dumps(orig_sid)} "
+                   "&& $('input').value.includes('Ship handoff.')")
+    second_sid = daily.eval("view.session")
+    assert daily.eval("$('input').value") == summary
+    assert daily.eval("document.activeElement === $('input')")
+    info2 = json.loads((session.sessions_dir() / second_sid / "session.json").read_text(encoding="utf-8"))
+    assert info2["title"] == "Long work (handoff)"
+    assert info2["handoff_from"] == orig_sid
+
+    # 2. Verify Command Palette offers Handoff to fresh session
+    daily.eval("commandPalette()")
+    daily.wait_for("Boolean(document.querySelector('.palette-search'))")
+    daily.eval("(() => { const s = document.querySelector('.palette-search'); "
+               "s.value = 'handoff'; s.dispatchEvent(new Event('input')); })()")
+    daily.wait_for("[...document.querySelectorAll('.palette-option .name')]"
+                   ".some(n => n.textContent === 'Handoff to fresh session')")
+    daily.eval("document.querySelector('dialog.palette').close()")
+    daily.wait_for("!document.querySelector('dialog.palette[open]')")
+
+    # 3. Trigger via /handoff slash command
+    daily.eval("(() => { $('input').value = '/handoff'; "
+               "document.getElementById('composer').requestSubmit(); })()")
+    daily.wait_for(f"view.session && view.session !== {json.dumps(second_sid)} "
+                   "&& $('input').value.includes('Ship handoff.')")
+    third_sid = daily.eval("view.session")
+    assert third_sid not in (orig_sid, second_sid)
+    assert daily.eval("$('input').value") == summary
+    assert daily.eval("document.activeElement === $('input')")
+    assert not daily.exceptions

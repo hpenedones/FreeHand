@@ -945,6 +945,31 @@ class Hub:
             self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]))
             return self.controllers[d.name]
 
+    def handoff(self, sid: str) -> dict[str, Any]:
+        c = self.controller(sid)
+        summary = session.handoff_summary(c.dir)
+        src = session.info(c.dir)
+        has_project = session.project_path(src) is not None
+        if has_project and session.trust(c.cwd) is not None:
+            new_c = self.create(c.cwd, worktree=False)
+        else:
+            if self.workbench.config_problem():
+                raise ApiError(409, "Fix the invalid configuration in Service health before starting a conversation.")
+            d = session.create(c.cwd, interactive=True, project=has_project, web=True)
+            with self.lock:
+                self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]))
+                new_c = self.controllers[d.name]
+        old_title = " ".join(str(src.get("title") or "").split())
+        if old_title.endswith(" (handoff)"):
+            new_title = old_title[:200]
+        elif old_title:
+            new_title = f"{old_title[:180]} (handoff)"
+        else:
+            new_title = "Handoff"
+        session.set_title(new_c.dir, new_title)
+        session.set_handoff_from(new_c.dir, c.dir.name)
+        return {"id": new_c.dir.name, "summary": summary}
+
 
 def unexpected(exc: Exception) -> dict[str, Any]:
     """A failure nobody planned for, said as one: what to do first, and the technical detail kept apart for a bug
@@ -1451,6 +1476,8 @@ class Handler(BaseHTTPRequestHandler):
                 return {"state": c.state()}
             if action == "branch":
                 return {"id": c.branch(int(data.get("n", -1))).name}
+            if action == "handoff":
+                return hub.handoff(parts[2])
             if action == "delete":
                 hub.remove(parts[2])
                 return {"ok": True}

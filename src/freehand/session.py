@@ -794,6 +794,13 @@ def set_parent(d: Path, parent_id: str | None) -> None:
     _atomic_write_json(path, data)
 
 
+def set_handoff_from(d: Path, source_id: str) -> None:
+    path = d / "session.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["handoff_from"] = source_id
+    _atomic_write_json(path, data)
+
+
 TITLE_PROMPT = ("You name conversations. Given the start of one, reply with a title for it and nothing else: at most "
                 "six words, in the language the person writes in, without quotes, Markdown or a full stop. Do not "
                 "call a tool.")
@@ -848,6 +855,157 @@ def clean_title(reply: str) -> str:
         line = line.strip().lstrip("#").strip().strip("*_`\"'“”‘’「」『』").strip()
         line = re.sub(r"^(title|标题)\s*[:：]\s*", "", line, flags=re.I)
     return line.rstrip(".。!！").strip()[:80]
+
+
+HANDOFF_PROMPT = (
+    "You write concise, structured handoff summaries so the person can continue this work in a brand-new "
+    "0-token session without losing progress. Reply with Markdown using exactly these four sections:\n"
+    "## Goal\n"
+    "## Current state & key decisions\n"
+    "## Relevant files/branch\n"
+    "## Open next steps\n"
+    "Keep each section brief and concrete. Do not call a tool. Reply with only the handoff summary."
+)
+
+
+def _session_branch(s: dict[str, Any]) -> str:
+    wt = s.get("worktree")
+    if isinstance(wt, dict) and wt.get("branch"):
+        return str(wt["branch"])
+    cwd = s.get("cwd")
+    if not cwd or not Path(cwd).is_dir():
+        return ""
+    try:
+        out = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd,
+                             capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def _handoff_files(entries: list[dict[str, Any]], limit: int = 15) -> list[str]:
+    seen: list[str] = []
+    for e in entries:
+        if e["kind"] != "changes":
+            continue
+        for path in e.get("files") or []:
+            if isinstance(path, str) and path not in seen:
+                seen.append(path)
+                if len(seen) >= limit:
+                    return seen
+    return seen
+
+
+def _clip(text: str, limit: int) -> str:
+    clean = " ".join(text.split())
+    return clean if len(clean) <= limit else clean[:limit - 1].rstrip() + "…"
+
+
+def _fallback_handoff_summary(d: Path, entries: list[dict[str, Any]]) -> str:
+    s = info(d)
+    users = [e["text"].strip() for e in entries
+             if e["kind"] == "user" and not e.get("queued") and (e.get("text") or "").strip()]
+    assistants = [e["text"].strip() for e in entries
+                  if e["kind"] == "assistant" and (e.get("text") or "").strip()]
+    goal = _clip(users[0], 400) if users else (s.get("title") or "Continue work from the previous session.")
+    state_parts: list[str] = []
+    if len(users) > 1:
+        state_parts.append(f"- Last request: {_clip(users[-1], 300)}")
+    if assistants:
+        state_parts.append(f"- Latest update: {_clip(assistants[-1], 600)}")
+    state = "\n".join(state_parts) if state_parts else "No completed turns yet."
+    rel_lines: list[str] = []
+    if s.get("cwd"):
+        rel_lines.append(f"- Working directory: `{s['cwd']}`")
+    branch = _session_branch(s)
+    if branch:
+        rel_lines.append(f"- Branch: `{branch}`")
+    files = _handoff_files(entries)
+    if files:
+        rel_lines.append("- Changed files: " + ", ".join(f"`{f}`" for f in files))
+    relevant = "\n".join(rel_lines) if rel_lines else "- (none recorded)"
+    next_step = (_clip(users[-1], 300) if users and not assistants
+                 else "Continue from the current state above.")
+    return (f"## Goal\n{goal}\n\n"
+            f"## Current state & key decisions\n{state}\n\n"
+            f"## Relevant files/branch\n{relevant}\n\n"
+            f"## Open next steps\n{next_step}")
+
+
+def _handoff_context(d: Path, entries: list[dict[str, Any]], max_chars: int = 12000) -> str:
+    s = info(d)
+    header: list[str] = []
+    if s.get("title"):
+        header.append(f"Title: {s['title']}")
+    if s.get("cwd"):
+        header.append(f"Working directory: {s['cwd']}")
+    branch = _session_branch(s)
+    if branch:
+        header.append(f"Branch: {branch}")
+    files = _handoff_files(entries)
+    if files:
+        header.append("Changed files: " + ", ".join(files))
+    turns = [(e["kind"], (e.get("text") or "").strip()) for e in entries
+             if (e["kind"] == "user" and not e.get("queued")) or e["kind"] == "assistant"]
+    turns = [(k, t) for k, t in turns if t]
+    blocks: list[str] = []
+    budget = max_chars
+    if turns:
+        first_role = "User" if turns[0][0] == "user" else "Assistant"
+        first_block = f"{first_role}: {turns[0][1][:2000]}"
+        blocks.append(first_block)
+        budget -= len(first_block)
+        recent: list[str] = []
+        for kind, text in reversed(turns[1:]):
+            role = "User" if kind == "user" else "Assistant"
+            chunk = f"{role}: {text[:2000]}"
+            if len(chunk) + 2 > budget and recent:
+                break
+            recent.append(chunk)
+            budget -= len(chunk) + 2
+        if len(recent) < len(turns) - 1:
+            blocks.append("... (earlier turns omitted) ...")
+        blocks.extend(reversed(recent))
+    return "\n".join(header) + "\n\nConversation:\n" + "\n\n".join(blocks)
+
+
+def handoff_summary(d: Path) -> str:
+    """Produce a concise structured handoff summary for starting a fresh session in the same folder.
+    Uses one isolated model call in a temporary directory so the original session's transcript and cost
+    are untouched, falling back to a deterministic summary if the model call fails."""
+    import tempfile
+
+    from freehand import export
+    from freehand.runtime.agent import Agent
+
+    entries = list(export.timeline(d))
+    fallback = _fallback_handoff_summary(d, entries)
+    if not any(e["kind"] in ("user", "assistant") and (e.get("text") or "").strip() for e in entries):
+        return fallback
+    try:
+        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return fallback
+    context_text = _handoff_context(d, entries)
+    with tempfile.TemporaryDirectory(prefix="freehand-handoff-") as td:
+        h = Path(td) / "handoff"
+        h.mkdir()
+        cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False,
+                    "progress_updates": False})
+        (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        (h / "prompt.md").write_text(HANDOFF_PROMPT, encoding="utf-8")
+        agent = Agent(h)
+        agent.log_to_stderr = False
+        try:
+            agent.start()
+            agent.items = [agent.provider.user([{"type": "input_text", "text": context_text}])]
+            _, calls, reply = agent.provider.digest(agent.call_model(), False)
+        except Exception:  # noqa: BLE001  -- any model/network failure falls back to deterministic summary
+            return fallback
+    cleaned = (reply or "").strip()
+    if not cleaned or calls:
+        return fallback
+    return cleaned
 
 
 def export_markdown(d: Path, max_output_lines: int = 60) -> str:
