@@ -815,6 +815,59 @@ def test_a_session_is_named_after_its_first_exchange_unless_the_person_named_it(
     session.set_title(named, "Mine")
     assert session.auto_title(named) is None                                   # the person's name stays
 
+def test_handoff_creates_fresh_session_with_isolated_summary_and_fallback(project):
+    handoff_reply = (
+        "## Goal\nRefactor auth middleware.\n\n"
+        "## Current state & key decisions\nUpdated auth.py and tests pass.\n\n"
+        "## Relevant files/branch\n- `auth.py`\n\n"
+        "## Open next steps\nAdd rate limiting."
+    )
+    srv = FakeResponses([[say("Updated auth.py and tests pass.")], [say(handoff_reply)]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("worktree_default", True)
+        session.set_trust(project.hub.cwd, True)
+        sid, seen = project.request("/api/sessions", {"worktree": False})[1]["id"], []
+        at = f"/api/sessions/{sid}"
+        project.events(sid, seen)
+        project.request(at + "/message", {"text": "Refactor auth middleware"})
+        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="first turn")
+        src_dir = session.sessions_dir() / sid
+        session.set_title(src_dir, "Auth work")
+        before_transcript = (src_dir / "transcript.json").read_text(encoding="utf-8")
+        before_meta = (src_dir / ".state" / "meta.json").read_text(encoding="utf-8")
+
+        status, made = project.request(at + "/handoff", {})
+        assert status == 200 and made["id"] != sid
+        assert made["summary"] == handoff_reply
+        asked = json.dumps(srv.requests[1])
+        assert "Refactor auth middleware" in asked and "Updated auth.py" in asked
+        assert "handoff summaries" in asked
+
+        # Source session transcript and cost metadata are untouched.
+        assert (src_dir / "transcript.json").read_text(encoding="utf-8") == before_transcript
+        assert (src_dir / ".state" / "meta.json").read_text(encoding="utf-8") == before_meta
+
+        # New session is a 0-token session in the same cwd with title and handoff_from recorded.
+        new_dir = session.sessions_dir() / made["id"]
+        new_info = json.loads((new_dir / "session.json").read_text(encoding="utf-8"))
+        assert new_info["cwd"] == str(project.hub.cwd)
+        assert new_info["title"] == "Auth work (handoff)"
+        assert new_info["handoff_from"] == sid
+        assert "worktree" not in new_info
+        status, opened = project.request(f"/api/sessions/{made['id']}")
+        assert status == 200 and opened["history"] == []
+        assert opened["state"]["context_tokens"] == 0 and session.info(new_dir)["turns"] == 0
+    finally:
+        srv.close()
+
+    # After the fake server closes, the model call fails and falls back cleanly.
+    fallback = session.handoff_summary(src_dir)
+    for heading in ("## Goal", "## Current state & key decisions", "## Relevant files/branch", "## Open next steps"):
+        assert heading in fallback
+    assert "Refactor auth middleware" in fallback
+    assert "Updated auth.py and tests pass." in fallback
+
 
 @pytest.mark.parametrize("provider", ["openai-responses", "openai-chat"])
 def test_a_session_is_listed_under_its_first_line_while_its_first_turn_runs(project, provider):

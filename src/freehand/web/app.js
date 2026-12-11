@@ -2634,6 +2634,8 @@ function commandPalette() {
             run: filterSessions }] : []),
           ...(matches("Review a PR or session") ? [{ label: "Review a PR or session",
             detail: "GitHub PR URL or session ID", run: () => startReviewSession() }] : []),
+          ...(view.session && matches("Handoff to fresh session") ? [{ label: "Handoff to fresh session",
+            detail: "Continue in a fresh 0-token session", run: () => handoffSession(view.session) }] : []),
           ...(view.groupBy !== "recent" && matches("Group sessions by recently changed") ? [{
             label: "Group sessions by recently changed", detail: "Today, Yesterday, and earlier",
             run: () => setGroupBy("recent"),
@@ -4098,6 +4100,7 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
     ...(flags.worktree && !flags.busy ? [["Clean up worktree…", () => cleanupWorktree(id, flags.branch)]] : []),
     [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
+      ["Handoff to fresh session", () => { void handoffSession(id); }],
       ["Export as a web page", () => { void exportSession(id); }],
       ["Export as Markdown", () => { void exportSession(id, "md"); }],
     ])],
@@ -5240,6 +5243,8 @@ const COMMANDS = [
    () => (view.session ? renameSession(view.session, view.state.title) : toast("there is no session yet"))],
   ["/export", "save this session as a web page",
    () => (view.session ? void exportSession(view.session) : toast("there is no session yet"))],
+  ["/handoff", "hand off this session to a fresh session",
+   () => (view.session ? void handoffSession(view.session) : toast("there is no session yet"))],
   ["/copy", "copy the model's last reply", () => copyLast()],
   ["/pin", "pin this session to the top of its project, or unpin it",
    () => (view.session ? flagSession(view.session, "pinned", !view.state.pinned) : toast("there is no session yet"))],
@@ -6577,6 +6582,21 @@ const branch = guard(async (n) => {
   await openSession(done.id);
   loadOverview();
   toast("branched into a new chat");
+});
+
+const handoffSession = guard(async (id) => {
+  if (!id) { toast("there is no session yet"); return; }
+  toast("Preparing handoff…");
+  const done = await api(`/api/sessions/${id}/handoff`, {});
+  const opened = await openSession(done.id);
+  loadOverview();
+  if (opened !== false && view.session === done.id) {
+    if (done.summary) {
+      putInInput(done.summary);
+      keepDraft();
+    }
+    $("input").focus();
+  }
 });
 
 function pickRewind() {
