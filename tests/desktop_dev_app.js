@@ -33,36 +33,54 @@ assert.equal(devApp.resolveMacIdentity({ env: { FREEHAND_DEV_IDENTITY: "Custom D
 assert.equal(devApp.resolveMacIdentity({ env: { FREEHAND_DEV_IDENTITY: "-" }, run: spy }), "-");
 assert.equal(called, false);
 
-// buildArgs wires the resolved identity on darwin and omits mac flags on other platforms.
-const darwinArgs = devApp.buildArgs({
-  platform: "darwin",
-  env: {},
-  argv: ["--arm64"],
-  resolveBuilder: () => "/fake/builder.js",
-  run: withCert,
-});
-assert.deepEqual(darwinArgs, [
-  "/fake/builder.js",
-  "--dir",
-  "--config.extraMetadata.freehandDevelopment=true",
-  "--config.mac.identity=Freehand Local Dev",
-  "--config.mac.notarize=false",
-  "--config.mac.hardenedRuntime=false",
-  "--arm64",
-]);
+// buildArgs keeps electron-builder on fast ad-hoc signing on darwin and omits mac flags on linux.
+assert.deepEqual(
+  devApp.buildArgs({ platform: "darwin", argv: ["--arm64"], resolveBuilder: () => "/fake/builder.js" }),
+  [
+    "/fake/builder.js",
+    "--dir",
+    "--config.extraMetadata.freehandDevelopment=true",
+    "--config.mac.identity=-",
+    "--config.mac.notarize=false",
+    "--config.mac.hardenedRuntime=false",
+    "--arm64",
+  ],
+);
+assert.deepEqual(
+  devApp.buildArgs({ platform: "linux", argv: [], resolveBuilder: () => "/fake/builder.js" }),
+  ["/fake/builder.js", "--dir", "--config.extraMetadata.freehandDevelopment=true"],
+);
 
-const linuxArgs = devApp.buildArgs({
-  platform: "linux",
-  env: {},
-  argv: [],
-  resolveBuilder: () => "/fake/builder.js",
-  run: spy,
-});
-assert.deepEqual(linuxArgs, [
-  "/fake/builder.js",
-  "--dir",
-  "--config.extraMetadata.freehandDevelopment=true",
-]);
-assert.equal(called, false);
+// signBuiltApps re-signs mac*/Freehand.app bundles with --timestamp=none when a persistent identity is given.
+const fakeFs = {
+  readdirSync: () => [
+    { name: "mac-arm64", isDirectory: () => true },
+    { name: "linux-unpacked", isDirectory: () => true },
+  ],
+  existsSync: (p) => p === path.join("/fake/dist", "mac-arm64", "Freehand.app"),
+};
+const signCalls = [];
+assert.equal(
+  devApp.signBuiltApps("Freehand Local Dev", {
+    distDir: "/fake/dist",
+    fsMod: fakeFs,
+    run: (cmd, args) => { signCalls.push([cmd, args]); return { status: 0 }; },
+  }),
+  0,
+);
+assert.deepEqual(signCalls, [[
+  "/usr/bin/codesign",
+  ["--force", "--sign", "Freehand Local Dev", "--timestamp=none", path.join("/fake/dist", "mac-arm64", "Freehand.app")],
+]]);
+
+// Ad-hoc identity ("-") is a no-op for signBuiltApps.
+assert.equal(
+  devApp.signBuiltApps("-", {
+    distDir: "/fake/dist",
+    fsMod: fakeFs,
+    run: () => { throw new Error("should not run"); },
+  }),
+  0,
+);
 
 process.stdout.write("ok\n");
