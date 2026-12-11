@@ -389,3 +389,110 @@ def test_withdrawal_during_navigation_restores_the_original_conversation_draft(p
         assert not controller.deferred
     finally:
         page.eval("api=originalWithdrawalApi")
+
+
+def test_at_session_mentions_filter_navigate_and_insert(page):
+    sessions = [
+        {"id": "20261211-100000-aaa111", "title": "Fix auth flow", "updated": 100, "asked": 100,
+         "project": "FreeHand", "branch": "feat/auth", "busy": False, "status": "idle", "archived": False},
+        {"id": "20261211-110000-bbb222", "title": "Deploy worker", "updated": 200, "asked": 200,
+         "project": "Infra", "branch": "ops/worker", "busy": True, "status": "working", "archived": False},
+        {"id": "20261211-090000-ccc333", "title": "Broken migration", "updated": 90, "asked": 90,
+         "project": "Backend", "branch": "fix/db", "busy": False, "status": "failed", "archived": False},
+        {"id": "20261211-080000-ddd444", "title": "Archived chat", "updated": 80, "asked": 80,
+         "project": "FreeHand", "branch": "old", "busy": False, "status": "idle", "archived": True},
+    ]
+    overview = {"projects": [{"name": "FreeHand", "path": "/tmp/fh", "sessions": sessions}],
+                "no_project": {"name": "No project", "path": None, "sessions": []},
+                "pinned": [], "recent": sessions}
+    page.eval(f"""(() => {{
+      window._origOverview = view.overview;
+      window._origCwd = view.cwd;
+      window._origSession = view.session;
+      view.overview = {json.dumps(overview)};
+      view.cwd = null;
+      view.session = null;
+      setInput("");
+      input.focus();
+    }})()""")
+    try:
+        # Typing @ at start opens the popup with active/recent sessions (busy first, archived excluded).
+        page.call("Input.insertText", {"text": "@"})
+        page.wait_for("!$('popup').hidden && document.querySelectorAll('#popup .popup-session').length === 3")
+        rows = page.eval("""[...document.querySelectorAll('#popup .popup-session')].map(b => ({
+          id: b.dataset.sessionId,
+          title: b.querySelector('.session-title')?.textContent,
+          shortId: b.querySelector('.session-id')?.textContent,
+          project: b.querySelector('.session-project')?.textContent,
+          branch: b.querySelector('.session-branch')?.textContent,
+          dot: b.querySelector('.dot')?.className,
+          on: b.classList.contains('on'),
+        }))""")
+        assert [r["id"] for r in rows] == [
+            "20261211-110000-bbb222", "20261211-100000-aaa111", "20261211-090000-ccc333",
+        ]
+        assert rows[0]["title"] == "Deploy worker" and rows[0]["shortId"] == "bbb222"
+        assert rows[0]["project"] == "Infra" and rows[0]["branch"] == "ops/worker"
+        assert "working" in rows[0]["dot"] and rows[0]["on"] is True
+        assert "failed" in rows[2]["dot"]
+
+        # ArrowDown / ArrowUp move the active option; Escape dismisses the popup.
+        ui.key(page, "ArrowDown")
+        assert page.eval("view.popupAt") == 1
+        assert page.eval("document.querySelector('#popup .popup-session.on')?.dataset.sessionId") == (
+            "20261211-100000-aaa111"
+        )
+        ui.key(page, "ArrowUp")
+        assert page.eval("view.popupAt") == 0
+        ui.key(page, "Escape")
+        assert page.eval("$('popup').hidden && input.value === '@'")
+
+        # Filtering after whitespace and picking with Enter replaces @query with a clean reference.
+        page.eval("setInput('coordinate with '); input.focus()")
+        page.call("Input.insertText", {"text": "@auth"})
+        page.wait_for("document.querySelectorAll('#popup .popup-session').length === 1")
+        ui.key(page, "Enter")
+        assert page.eval("$('popup').hidden")
+        assert page.eval("input.value") == "coordinate with session:20261211-100000-aaa111 (Fix auth flow) "
+
+        # Filtering by branch or short ID and picking with Tab also works.
+        page.call("Input.insertText", {"text": "and @ccc333"})
+        page.wait_for("document.querySelectorAll('#popup .popup-session').length === 1")
+        ui.key(page, "Tab")
+        assert page.eval("input.value") == (
+            "coordinate with session:20261211-100000-aaa111 (Fix auth flow) "
+            "and session:20261211-090000-ccc333 (Broken migration) "
+        )
+    finally:
+        page.eval("view.overview = _origOverview; view.cwd = _origCwd; view.session = _origSession; "
+                  "setInput(''); hidePopup()")
+
+
+def test_at_session_mentions_ignore_emails_and_slash_commands(page):
+    sessions = [
+        {"id": "20261211-100000-aaa111", "title": "Alice notes", "updated": 100, "asked": 100,
+         "project": "FreeHand", "branch": "main", "busy": False, "status": "idle", "archived": False},
+    ]
+    overview = {"projects": [{"name": "FreeHand", "path": "/tmp/fh", "sessions": sessions}],
+                "no_project": {"name": "No project", "path": None, "sessions": []},
+                "pinned": [], "recent": sessions}
+    page.eval(f"""(() => {{
+      window._origOverview = view.overview;
+      window._origCwd = view.cwd;
+      view.overview = {json.dumps(overview)};
+      view.cwd = null;
+      setInput("");
+      input.focus();
+    }})()""")
+    try:
+        # Email addresses must not open the @ mention popup.
+        page.call("Input.insertText", {"text": "email alice@example.com"})
+        assert page.eval("$('popup').hidden && view.popupItems.length === 0")
+
+        # Slash commands at line start keep showing commands, not session mentions.
+        page.eval("setInput(''); input.focus()")
+        page.call("Input.insertText", {"text": "/he"})
+        page.wait_for("!$('popup').hidden && view.popupItems.some(i => i.key === '/help')")
+        assert page.eval("document.querySelectorAll('#popup .popup-session').length") == 0
+    finally:
+        page.eval("view.overview = _origOverview; view.cwd = _origCwd; setInput(''); hidePopup()")
