@@ -1631,3 +1631,31 @@ def test_move_session_to_project(project, tmp_path):
     assert loose["state"]["cwd"].endswith(f"/workspaces/{sid}")
     assert str(c.cwd) == loose["state"]["cwd"]
     assert json.loads((d / "config.json").read_text(encoding="utf-8"))["workdir"] == loose["state"]["cwd"]
+
+
+def test_projects_expose_github_repo_url(project, tmp_path):
+    import subprocess
+    from freehand import gitflow
+
+    repo = tmp_path / "repo"
+    forked = tmp_path / "forked"
+    plain = tmp_path / "plain"
+    repo.mkdir()
+    forked.mkdir()
+    plain.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "origin", "git@github.com:acme/widget.git"], cwd=repo, check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=forked, check=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/upstream/tool.git"], cwd=forked, check=True)
+    subprocess.run(["git", "remote", "add", "fork", "https://github.com/me/tool.git"], cwd=forked, check=True)
+    subprocess.run(["git", "config", "branch.main.remote", "fork"], cwd=forked, check=True)
+
+    with gitflow._PR_CACHE_LOCK:
+        gitflow._REPO_META_CACHE.clear()
+    session.save_setting("web_projects", {"added": [str(repo.resolve()), str(forked.resolve()), str(plain.resolve())]})
+    status, data = project.request("/api/state")
+    assert status == 200
+    by_path = {p["path"]: p for p in data["projects"]}
+    assert by_path[str(repo.resolve())]["repo_url"] == "https://github.com/acme/widget"
+    assert by_path[str(forked.resolve())]["repo_url"] == "https://github.com/me/tool"
+    assert by_path[str(plain.resolve())]["repo_url"] is None

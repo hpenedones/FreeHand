@@ -442,33 +442,65 @@ def _schedule_pr_fetch(kind: str, target: str, cwd: Path) -> None:
     threading.Thread(target=worker, name="freehand-pr", daemon=True).start()
 
 
-_REPO_META_CACHE: dict[str, tuple[float, tuple[Path | None, str, str]]] = {}
+_REPO_META_CACHE: dict[str, tuple[float, tuple[Path | None, str, str, str | None]]] = {}
 _REPO_META_TTL = 30.0
 
 
-def _github_repo(cwd: Path | None) -> tuple[Path | None, str, str]:
-    """Return (root, branch, default_base) if *cwd* is a Git repo with a GitHub remote, else (None, '', '')."""
+def _primary_remote(root: Path, branch: str, remotes: list[str]) -> tuple[str, str | None]:
+    """Pick the best web remote for *root*: tracked remote for current/default branch, then fork, then origin."""
+    if not remotes:
+        return "", None
+    candidates: list[str] = []
+    for b in dict.fromkeys(b for b in (branch, "main", "master") if b):
+        tracked = _try(root, "config", "--get", f"branch.{b}.remote")
+        if tracked in remotes:
+            candidates.append(tracked)
+    for preferred in ("fork", "origin"):
+        if preferred in remotes:
+            candidates.append(preferred)
+    candidates.extend(remotes)
+    for name in dict.fromkeys(candidates):
+        url = web_url(_try(root, "remote", "get-url", name))
+        if url:
+            return name, url
+    return "", None
+
+
+def _repo_meta(cwd: Path | None) -> tuple[Path | None, str, str, str | None]:
+    """Cached (root, branch, default_base, web_url) for a Git repo with a web remote."""
     if not cwd or not cwd.is_dir():
-        return None, "", ""
+        return None, "", "", None
     key = str(cwd)
     now = time.monotonic()
     with _PR_CACHE_LOCK:
         cached = _REPO_META_CACHE.get(key)
         if cached and now - cached[0] < _REPO_META_TTL:
             return cached[1]
-    result: tuple[Path | None, str, str] = (None, "", "")
+    result: tuple[Path | None, str, str, str | None] = (None, "", "", None)
     try:
         root = git_root(cwd)
     except WorkbenchError:
         root = None
     if root is not None:
         remotes = _try(root, "remote").splitlines()
-        remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
-        if remote and web_url(_try(root, "remote", "get-url", remote)):
-            result = (root, _try(root, "branch", "--show-current"), default_branch(root, remote))
+        cur_branch = _try(root, "branch", "--show-current")
+        remote, url = _primary_remote(root, cur_branch, remotes)
+        if remote and url:
+            result = (root, cur_branch, default_branch(root, remote), url)
     with _PR_CACHE_LOCK:
         _REPO_META_CACHE[key] = (now, result)
     return result
+
+
+def _github_repo(cwd: Path | None) -> tuple[Path | None, str, str]:
+    """Return (root, branch, default_base) if *cwd* is a Git repo with a web remote, else (None, '', '')."""
+    root, branch, base, _url = _repo_meta(cwd)
+    return root, branch, base
+
+
+def repo_url(cwd: Path | None) -> str | None:
+    """Cached web URL (e.g. https://github.com/org/repo) for *cwd*'s primary git remote, if any."""
+    return _repo_meta(cwd)[3]
 
 
 def session_prs(session_dir: Path, cwd: Path | None, branch: str = "", *, fetch: bool = True) -> list[dict[str, Any]]:

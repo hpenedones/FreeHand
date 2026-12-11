@@ -3401,6 +3401,33 @@ function sessionRow(s, meta, tree = null) {
   return row;
 }
 
+function projectRepoLink(p) {
+  const link = el("a", "proj-repo");
+  link.href = p.repo_url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  const shortUrl = p.repo_url.replace(/^https?:\/\//, "");
+  link.title = shortUrl;
+  link.setAttribute("aria-label", `Open ${p.name} repository (${shortUrl})`);
+  let brand = null;
+  try { brand = typeof brandOf === "function" ? brandOf(new URL(p.repo_url).hostname) : null; } catch {}
+  if (brand && typeof BRAND_PATHS === "object" && BRAND_PATHS[brand]) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", `proj-repo-brand brand-${brand}`);
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", BRAND_PATHS[brand]);
+    svg.append(path);
+    link.append(svg);
+  } else {
+    link.append(icon("external"));
+  }
+  link.addEventListener("click", (event) => event.stopPropagation());
+  link.addEventListener("keydown", (event) => event.stopPropagation());
+  return link;
+}
+
 function projectHead(p, open) {
   const head = el("div", "proj-head");
   head.dataset.projectPath = p.path;
@@ -3419,6 +3446,7 @@ function projectHead(p, open) {
   };
   tool("more", "Project menu", (button) => popMenu(button, [
     ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
+    ...(p.repo_url ? [["Open repository", () => window.open(p.repo_url, "_blank", "noopener,noreferrer")]] : []),
     ["Copy its path", () => copy(p.path, "path copied")],
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
     "-", ["Remove from the sidebar", () => removeProject(p)],
@@ -3428,7 +3456,8 @@ function projectHead(p, open) {
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
-  head.append(mark, el("span", "name", p.name), tools);
+  const repoLink = p.repo_url ? projectRepoLink(p) : null;
+  head.append(mark, el("span", "name", p.name), ...(repoLink ? [repoLink] : []), tools);
   // folded, a project still says that a conversation in it is working, or has finished since it was looked at:
   // its rows, which say so, are out of sight
   if (!open) {

@@ -592,3 +592,29 @@ def test_a_menu_opened_while_the_new_session_page_is_drawn_again_stays_open(page
     assert page.eval("document.activeElement === document.querySelector('.pop.models input')")
     page.eval("closeMenus(); clearSession(true)")
     assert page.eval("document.activeElement.id") == "input"
+
+
+def test_a_project_with_a_repo_url_shows_a_link_icon_that_does_not_fold_it(page):
+    page.eval("""(() => {
+      view.overview.projects = [
+        {path: '/work/app', name: 'app', repo_url: 'https://github.com/acme/app', sessions: [], count: 0},
+        {path: '/work/plain', name: 'plain', repo_url: null, sessions: [], count: 0},
+      ];
+      view.folded = new Set();
+      drawSessions();
+    })()""")
+    links = page.eval("[...document.querySelectorAll('#project-list .proj-head')].map(h => {"
+                      "const a = h.querySelector('a.proj-repo'); "
+                      "return a ? {href: a.getAttribute('href'), target: a.target, "
+                      "github: Boolean(a.querySelector('svg.brand-github'))} : null; })")
+    assert links == [
+        {"href": "https://github.com/acme/app", "target": "_blank", "github": True},
+        None,
+    ]
+    # clicking the link icon must not fold the project
+    page.eval("""(() => {
+      const a = document.querySelector('#project-list .proj-head a.proj-repo');
+      a.addEventListener('click', (e) => e.preventDefault());
+      a.click();
+    })()""")
+    assert page.eval("view.folded.has('/work/app')") is False
