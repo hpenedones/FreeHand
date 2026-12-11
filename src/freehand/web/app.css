@@ -223,6 +223,9 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 .agent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-service { font-size: 11px; font-weight: 400; color: var(--faint); flex: none; }
 #sessions .row:hover { background: var(--hover); }
+#sessions .row.dragging { opacity: .45; }
+#sessions .row.drop-target { background: color-mix(in srgb, var(--accent) 14%, transparent);
+                             box-shadow: inset 0 0 0 1.5px var(--accent); }
 #sessions .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                        font-size: 13.5px; color: var(--soft); }
 #sessions .row.current { background: var(--press); }
@@ -680,6 +683,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop button { display: flex; width: 100%; gap: 10px; align-items: center; text-align: left; padding: 5px 10px;
               border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
 .pop button:hover { background: var(--hover); }
+.pop button:disabled { opacity: .45; cursor: not-allowed; }
+.pop button:disabled:hover { background: none; }
 .pop [role="menuitem"]:focus-visible { outline: none; background: var(--press); }
 .pop button.danger { color: var(--red); }
 .pop hr { border: 0; border-top: 1px solid var(--hair); margin: 4px 6px; }
