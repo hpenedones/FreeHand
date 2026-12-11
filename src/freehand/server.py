@@ -353,11 +353,16 @@ class Hub:
         # two folders of one name (~/a/proj, ~/b/proj) read as two "proj": the one above tells them apart
         names = [Path(p).name or p for p in shown]
         twice = {n for n in names if names.count(n) > 1}
-        return [{"path": p, "name": f"{Path(p).parent.name}/{n}" if n in twice and Path(p).parent.name else n,
-                 "missing": not Path(p).is_dir(),
-                 "sessions": rows.get(p, []) if p in every else rows.get(p, [])[:MAX_LISTED],
-                 "count": len(rows.get(p, [])), "archived": archived.get(p, 0)}
-                for p, n in list(zip(shown, names))[:max(limit, 1)]]
+        from freehand import gitflow
+        out = []
+        for p, n in list(zip(shown, names))[:max(limit, 1)]:
+            is_dir = Path(p).is_dir()
+            out.append({"path": p, "name": f"{Path(p).parent.name}/{n}" if n in twice and Path(p).parent.name else n,
+                        "missing": not is_dir,
+                        "repo_url": gitflow.repo_url(Path(p)) if is_dir else None,
+                        "sessions": rows.get(p, []) if p in every else rows.get(p, [])[:MAX_LISTED],
+                        "count": len(rows.get(p, [])), "archived": archived.get(p, 0)})
+        return out
 
     def row(self, s: dict[str, Any]) -> dict[str, Any]:
         """A session as the sidebar lists it."""

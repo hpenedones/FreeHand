@@ -442,21 +442,21 @@ def _schedule_pr_fetch(kind: str, target: str, cwd: Path) -> None:
     threading.Thread(target=worker, name="freehand-pr", daemon=True).start()
 
 
-_REPO_META_CACHE: dict[str, tuple[float, tuple[Path | None, str, str]]] = {}
+_REPO_META_CACHE: dict[str, tuple[float, tuple[Path | None, str, str, str | None]]] = {}
 _REPO_META_TTL = 30.0
 
 
-def _github_repo(cwd: Path | None) -> tuple[Path | None, str, str]:
-    """Return (root, branch, default_base) if *cwd* is a Git repo with a GitHub remote, else (None, '', '')."""
+def _repo_meta(cwd: Path | None) -> tuple[Path | None, str, str, str | None]:
+    """Cached (root, branch, default_base, web_url) for a Git repo with a web remote."""
     if not cwd or not cwd.is_dir():
-        return None, "", ""
+        return None, "", "", None
     key = str(cwd)
     now = time.monotonic()
     with _PR_CACHE_LOCK:
         cached = _REPO_META_CACHE.get(key)
         if cached and now - cached[0] < _REPO_META_TTL:
             return cached[1]
-    result: tuple[Path | None, str, str] = (None, "", "")
+    result: tuple[Path | None, str, str, str | None] = (None, "", "", None)
     try:
         root = git_root(cwd)
     except WorkbenchError:
@@ -464,11 +464,23 @@ def _github_repo(cwd: Path | None) -> tuple[Path | None, str, str]:
     if root is not None:
         remotes = _try(root, "remote").splitlines()
         remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
-        if remote and web_url(_try(root, "remote", "get-url", remote)):
-            result = (root, _try(root, "branch", "--show-current"), default_branch(root, remote))
+        url = web_url(_try(root, "remote", "get-url", remote)) if remote else None
+        if url:
+            result = (root, _try(root, "branch", "--show-current"), default_branch(root, remote), url)
     with _PR_CACHE_LOCK:
         _REPO_META_CACHE[key] = (now, result)
     return result
+
+
+def _github_repo(cwd: Path | None) -> tuple[Path | None, str, str]:
+    """Return (root, branch, default_base) if *cwd* is a Git repo with a web remote, else (None, '', '')."""
+    root, branch, base, _url = _repo_meta(cwd)
+    return root, branch, base
+
+
+def repo_url(cwd: Path | None) -> str | None:
+    """Cached web URL (e.g. https://github.com/org/repo) for *cwd*'s primary git remote, if any."""
+    return _repo_meta(cwd)[3]
 
 
 def session_prs(session_dir: Path, cwd: Path | None, branch: str = "", *, fetch: bool = True) -> list[dict[str, Any]]:
