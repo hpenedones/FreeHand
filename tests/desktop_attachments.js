@@ -44,6 +44,12 @@ const context = vm.createContext({
     if (name === "./notice") {
       return { createNotices: () => ({ show() {}, clear() {}, resized() {}, clicked() {}, close() {} }) };
     }
+    if (name === "./capture") {
+      return {
+        SHORTCUT: "Alt+Space",
+        createQuickCapture: () => ({ registerShortcut() {}, unregisterShortcut() {}, toggle() {}, close() {} }),
+      };
+    }
     if (name === "node:child_process") return { spawn() { throw Error("Must not start a service"); } };
     throw Error(`Unexpected dependency: ${name}`);
   },

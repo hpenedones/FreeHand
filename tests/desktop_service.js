@@ -78,6 +78,12 @@ function harness(first) {
       if (name === "node:path") return path;
       if (name === "./package.json") return { freehandDevelopment: true };
       if (name === "./notice") return { createNotices: () => ({ close() {} }) };
+      if (name === "./capture") {
+        return {
+          SHORTCUT: "Alt+Space",
+          createQuickCapture: () => ({ registerShortcut() {}, unregisterShortcut() {}, toggle() {}, close() {} }),
+        };
+      }
       if (name === "./recovery") return {
         read: () => h.recovery, ack: () => { h.recovery = {}; },
       };

@@ -68,6 +68,7 @@ const context = vm.createContext({
       spawn() { throw new Error("Must not start a service"); },
     };
     if (name === "./notice") return require(path.join(root, "notice.js"));
+    if (name === "./capture") return require(path.join(root, "capture.js"));
     throw new Error(`Unexpected dependency: ${name}`);
   },
 });

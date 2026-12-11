@@ -5,7 +5,8 @@
 // server outlives the app: quitting it, or closing its window, leaves running turns running, and opening it again
 // shows them. The server ends by itself once idle. Sessions, settings and credentials are the terminal's, in
 // ~/.freehand.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, shell, nativeImage, nativeTheme, screen } =
+  require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -18,6 +19,7 @@ const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehan
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
+const { createQuickCapture, SHORTCUT: CAPTURE_SHORTCUT } = require("./capture");
 const INSTALL = "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
 let unseenTurns = 0;
@@ -196,7 +198,11 @@ function buildMenu() {
                                { type: "separator" },
                                { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" },
                                { type: "separator" }, { role: "togglefullscreen" }] },
-    { role: "windowMenu" },
+    { label: "Window", role: "windowMenu", submenu: [
+      { label: "Quick Capture", accelerator: CAPTURE_SHORTCUT, click: () => { void capture.toggle(); } },
+      { type: "separator" }, { role: "minimize" }, { role: "zoom" },
+      ...(mac ? [{ type: "separator" }, { role: "front" }] : [{ role: "close" }]),
+    ] },
     { label: "Help", submenu: [
       { label: "Service Health & Recovery", click: () => tell("workbench", "health") },
       { label: "Check for Updates…", click: async () => {
@@ -284,7 +290,7 @@ function createWindow(url) {
       if (url.origin === allowedOrigin) remember({ session: url.hash });
     }
   });
-  win.on("closed", () => { win = null; notices.close(); });
+  win.on("closed", () => { win = null; notices.close(); capture.close(); });
 }
 
 ipcMain.handle("pick-folder", (event) => { assertTrusted(event); return pickFolder(); });
@@ -314,6 +320,27 @@ ipcMain.on("notify", (event, title, body, id, look) => {
 ipcMain.on("notice-resize", (event, height) => notices.resized(event.sender, height));
 ipcMain.on("notice-open", (event, id) => notices.clicked(event.sender, id));
 ipcMain.on("notice-pointer", (event, over) => notices.pointer(event.sender, over));
+const capture = createQuickCapture({
+  BrowserWindow, screen, nativeTheme, globalShortcut, nativeImage, platform: process.platform,
+  callService: (route, body) => {
+    if (!address) throw new Error("Local service is not ready.");
+    return callService(route, body);
+  },
+  readState, remember,
+  onOpenSession(id) {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    if (id) tell("session", id);
+  },
+  onNotify(note) { void notices.show(note); },
+});
+ipcMain.handle("capture-load", (event) => capture.handleLoad(event.sender));
+ipcMain.handle("capture-screenshot", (event) => capture.handleScreenshot(event.sender));
+ipcMain.handle("capture-submit", (event, payload) => capture.handleSubmit(event.sender, payload));
+ipcMain.on("capture-hide", (event) => capture.handleHide(event.sender));
+ipcMain.on("capture-resize", (event, height) => capture.handleResize(event.sender, height));
 ipcMain.on("attention", (event) => {                 // a turn ended while the person was looking elsewhere
   if (!trusted(event) || !win || win.isFocused()) return;
   unseenTurns += 1;
@@ -328,10 +355,12 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.on("before-quit", () => { app.isQuitting = true; });   // the server and its running turns carry on
+  app.on("will-quit", () => capture.unregisterShortcut());
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     if (app.dock && !app.isPackaged) app.dock.setIcon(DOCK_ICON);   // run from source, the Dock would show Electron's
     buildMenu();
+    if (!SMOKE) capture.registerShortcut();
     await launchWithRecovery();
   });
 }

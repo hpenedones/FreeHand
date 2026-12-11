@@ -1,0 +1,361 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Freehand Quick Capture</title>
+<style>
+  :root {
+    --raised: rgba(255, 255, 255, .96);
+    --field: rgba(24, 24, 27, .04);
+    --ink: #18181b;
+    --soft: #3f3f46;
+    --muted: #71717a;
+    --hair: rgba(24, 24, 27, .11);
+    --hover: rgba(24, 24, 27, .07);
+    --accent: #18181b;
+    --accent-ink: #ffffff;
+    --bad: #dc2626;
+    --shadow: 0 2px 6px rgba(24, 24, 27, .08), 0 18px 44px rgba(24, 24, 27, .22);
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Helvetica Neue", "PingFang SC",
+            "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans", sans-serif;
+  }
+  :root.dark {
+    --raised: rgba(27, 27, 32, .96);
+    --field: rgba(255, 255, 255, .05);
+    --ink: #ededef;
+    --soft: #c9c9cf;
+    --muted: #9b9ba4;
+    --hair: rgba(255, 255, 255, .12);
+    --hover: rgba(255, 255, 255, .09);
+    --accent: #ededef;
+    --accent-ink: #141418;
+    --bad: #f87171;
+    --shadow: 0 2px 8px rgba(0, 0, 0, .45), 0 20px 48px rgba(0, 0, 0, .6);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: transparent;
+    overflow: hidden;
+    font: 13.5px/1.4 var(--sans);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell { padding: 10px 14px 22px; }
+  .card {
+    background: var(--raised);
+    border: 1px solid var(--hair);
+    border-radius: 16px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .input-wrap { padding: 14px 16px 10px; }
+  textarea {
+    width: 100%;
+    min-height: 44px;
+    max-height: 150px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    resize: none;
+    background: transparent;
+    color: var(--ink);
+    font: 15.5px/1.45 var(--sans);
+  }
+  textarea::placeholder { color: var(--muted); }
+  .preview {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    margin: 0 16px 10px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: var(--field);
+    border: 1px solid var(--hair);
+  }
+  .preview.shown { display: flex; }
+  .thumb {
+    width: 56px;
+    height: 36px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid var(--hair);
+    flex: none;
+  }
+  .preview-meta {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .remove-shot {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .remove-shot:hover { background: var(--hover); color: var(--ink); }
+  .error {
+    display: none;
+    margin: 0 16px 8px;
+    font-size: 12px;
+    color: var(--bad);
+  }
+  .error.shown { display: block; }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--hair);
+    background: var(--field);
+  }
+  select {
+    max-width: 210px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--hair);
+    border-radius: 8px;
+    background: var(--raised);
+    color: var(--ink);
+    font: 12.5px/1 var(--sans);
+    outline: none;
+    cursor: pointer;
+  }
+  .btn {
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--hair);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--soft);
+    font: 12.5px/1 var(--sans);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .btn.active { background: var(--hover); color: var(--ink); border-color: var(--muted); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    font-size: 12.5px;
+    color: var(--soft);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+  .toggle input { margin: 0; cursor: pointer; }
+  .send {
+    height: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font: 600 12.5px/1 var(--sans);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .send:disabled { opacity: .4; cursor: default; }
+</style>
+</head>
+<body>
+<div class="shell" id="shell">
+  <div class="card">
+    <div class="input-wrap">
+      <textarea id="prompt" rows="2" placeholder="Ask Freehand anything…" spellcheck="true"></textarea>
+    </div>
+    <div class="preview" id="preview">
+      <img class="thumb" id="thumb" alt="Screenshot preview">
+      <div class="preview-meta" id="previewName">Screenshot attached</div>
+      <button type="button" class="remove-shot" id="removeShot" title="Remove screenshot">×</button>
+    </div>
+    <div class="error" id="error" role="alert"></div>
+    <div class="bar">
+      <select id="project" aria-label="Project"></select>
+      <button type="button" class="btn" id="shotBtn" title="Attach screenshot">Screenshot</button>
+      <label class="toggle">
+        <input type="checkbox" id="openWindow">
+        <span>Open window</span>
+      </label>
+      <button type="button" class="send" id="sendBtn">Send ↵</button>
+    </div>
+  </div>
+</div>
+<script>
+  const api = window.freehandCapture;
+  const shell = document.getElementById("shell");
+  const promptEl = document.getElementById("prompt");
+  const projectEl = document.getElementById("project");
+  const shotBtn = document.getElementById("shotBtn");
+  const openWindowEl = document.getElementById("openWindow");
+  const sendBtn = document.getElementById("sendBtn");
+  const previewEl = document.getElementById("preview");
+  const thumbEl = document.getElementById("thumb");
+  const previewNameEl = document.getElementById("previewName");
+  const removeShotBtn = document.getElementById("removeShot");
+  const errorEl = document.getElementById("error");
+
+  const NO_PROJECT = "__no_project__";
+  let screenshot = null;
+  let busy = false;
+
+  function setTheme(dark) {
+    document.documentElement.classList.toggle("dark", Boolean(dark));
+  }
+
+  function setError(message) {
+    errorEl.textContent = message || "";
+    errorEl.classList.toggle("shown", Boolean(message));
+    reportHeight();
+  }
+
+  function setScreenshot(shot) {
+    screenshot = shot;
+    if (shot) {
+      thumbEl.src = shot.thumbnail || "";
+      previewNameEl.textContent = shot.name || "Screenshot attached";
+      previewEl.classList.add("shown");
+      shotBtn.classList.add("active");
+    } else {
+      thumbEl.removeAttribute("src");
+      previewEl.classList.remove("shown");
+      shotBtn.classList.remove("active");
+    }
+    updateControls();
+    reportHeight();
+  }
+
+  function updateControls() {
+    const canSend = !busy && (promptEl.value.trim().length > 0 || Boolean(screenshot));
+    sendBtn.disabled = !canSend;
+    shotBtn.disabled = busy;
+    promptEl.disabled = busy;
+    projectEl.disabled = busy;
+    openWindowEl.disabled = busy;
+  }
+
+  function autoSizePrompt() {
+    promptEl.style.height = "auto";
+    promptEl.style.height = Math.min(150, Math.max(44, promptEl.scrollHeight)) + "px";
+    reportHeight();
+  }
+
+  function reportHeight() {
+    api.resize(Math.ceil(shell.getBoundingClientRect().height));
+  }
+
+  function populateProjects(projects, selected) {
+    projectEl.textContent = "";
+    for (const item of projects || []) {
+      const opt = document.createElement("option");
+      opt.value = item.path === null ? NO_PROJECT : item.path;
+      opt.textContent = item.name || item.path || "No project";
+      projectEl.appendChild(opt);
+    }
+    projectEl.value = selected === null ? NO_PROJECT : selected;
+  }
+
+  async function refresh() {
+    setError("");
+    try {
+      const data = await api.load();
+      setTheme(data.dark);
+      populateProjects(data.projects, data.project);
+      openWindowEl.checked = Boolean(data.openWindow);
+      shotBtn.style.display = data.canScreenshot ? "" : "none";
+      if (data.error) setError(data.error);
+    } catch (err) {
+      setError(err?.message || "Could not load projects.");
+    }
+    promptEl.focus();
+    autoSizePrompt();
+    updateControls();
+  }
+
+  async function submit() {
+    if (busy) return;
+    const text = promptEl.value.trim();
+    if (!text && !screenshot) return;
+    busy = true;
+    setError("");
+    updateControls();
+    try {
+      const project = projectEl.value === NO_PROJECT ? null : projectEl.value;
+      await api.submit({ text, project, openWindow: openWindowEl.checked, screenshot });
+      promptEl.value = "";
+      setScreenshot(null);
+      autoSizePrompt();
+    } catch (err) {
+      setError(err?.message || "Could not start session.");
+    } finally {
+      busy = false;
+      updateControls();
+      promptEl.focus();
+    }
+  }
+
+  shotBtn.addEventListener("click", async () => {
+    if (busy) return;
+    if (screenshot) { setScreenshot(null); return; }
+    busy = true;
+    setError("");
+    updateControls();
+    try {
+      const shot = await api.screenshot();
+      setScreenshot(shot);
+    } catch (err) {
+      setError(err?.message || "Could not capture the screen.");
+    } finally {
+      busy = false;
+      updateControls();
+      promptEl.focus();
+    }
+  });
+
+  removeShotBtn.addEventListener("click", () => {
+    setScreenshot(null);
+    promptEl.focus();
+  });
+
+  sendBtn.addEventListener("click", () => { void submit(); });
+  promptEl.addEventListener("input", () => { autoSizePrompt(); updateControls(); });
+  promptEl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      void submit();
+    }
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      api.hide();
+    }
+  });
+
+  api.onTheme((dark) => setTheme(dark));
+  api.onOpen((state) => {
+    if (state && typeof state.dark === "boolean") setTheme(state.dark);
+    void refresh();
+  });
+</script>
+</body>
+</html>
