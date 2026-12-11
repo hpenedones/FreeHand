@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
-from freehand.control import IMAGES_MAX, ControlError, Controller, history, session_status
+from freehand.control import IMAGES_MAX, ControlError, Controller, history, session_locked, session_status
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
@@ -540,6 +540,35 @@ class Hub:
         c = self.controllers.get(sid)
         if not c:
             return {"id": sid, "parent_id": parent}
+        state = c.state()
+        c.emit({"type": "flags", "state": state})
+        return state
+
+    def move_project(self, sid: str, raw_path: Any) -> dict[str, Any]:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
+            raise ApiError(404, "Session not found.")
+        d = session.sessions_dir() / sid
+        if not (d / "session.json").is_file():
+            raise ApiError(404, "Session not found.")
+        c = self.controllers.get(sid)
+        if (c and (c.busy or c.elsewhere or c.locked_elsewhere())) or (not c and session_locked(d)):
+            raise ApiError(409, "Stop the session before moving it to another project.")
+        if raw_path is None or raw_path == "":
+            target: Path | None = None
+        else:
+            target = self.folder(raw_path)
+            if session.trust(target) is None:
+                listed = {p["path"] for p in self.projects(self.cwd, limit=10**6)}
+                if str(target) not in listed:
+                    raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
+                                   project=session.project_key(target))
+        updated = session.set_project(d, target)
+        hidden = (session.load_settings().get("web_projects") or {}).get("hidden") or []
+        if target is not None and str(target) in hidden:
+            self.list_project(target, True)
+        if not c:
+            return {"id": sid, "project": updated.get("project"), "cwd": updated.get("cwd")}
+        c.set_cwd(Path(updated["cwd"]), project=target is not None)
         state = c.state()
         c.emit({"type": "flags", "state": state})
         return state
@@ -1441,6 +1470,9 @@ class Handler(BaseHTTPRequestHandler):
                 return {**done, "pictures": pictures, "state": c.state(), "history": history(c.dir)}
             if action == "parent":
                 return {"state": hub.set_parent(parts[2], data.get("parent_id"))}
+            if action == "project":
+                raw = data.get("path") if "path" in data else data.get("project")
+                return {"state": hub.move_project(parts[2], raw)}
             if action == "cleanup-worktree":
                 return hub.cleanup_worktree(parts[2], force=bool(data.get("force")))
             if action == "flag":

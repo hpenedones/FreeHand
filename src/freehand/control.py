@@ -213,6 +213,25 @@ def item_summary(item: Any) -> dict[str, Any]:
 said_item = ui.said_item
 
 
+def session_locked(session_dir: Path) -> bool:
+    """Whether another Freehand process holds the session lock for *session_dir*."""
+    if fcntl is None:
+        return False
+    try:
+        fd = os.open(session_dir / ".state" / "session.lock", os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
 class Controller:
     def __init__(self, session_dir: Path, cwd: Path) -> None:
         self.dir, self.cwd = session_dir, cwd
@@ -397,21 +416,15 @@ class Controller:
         """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
         with a shared lock let go at once, and only when there is reason to (see watch), since the other process
         could not take the lock in the moment this one holds it."""
-        if fcntl is None or self.busy:
-            return False
-        try:
-            fd = os.open(self.agent.state_dir / "session.lock", os.O_RDONLY)
-        except OSError:
-            return False
-        try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        else:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return False
-        finally:
-            os.close(fd)
+        return False if self.busy else session_locked(self.dir)
+
+    def set_cwd(self, cwd: Path, *, project: bool) -> None:
+        with self.lock:
+            self.cwd = cwd
+            self.agent.cfg["workdir"] = str(cwd)
+            self.agent.cfg["project_instructions"] = session.trust(cwd) is True if project else False
+            self.snaps = Snapshots(self.dir, cwd)
+            hooks.attach(self.agent, self.dir, cwd)
 
     def mine(self) -> None:
         """What this process wrote to the journal is not another's work."""

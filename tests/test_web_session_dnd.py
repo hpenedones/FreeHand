@@ -182,3 +182,96 @@ def test_normal_click_and_contextmenu_untouched(three_sessions):
     items = page.eval("[...document.querySelectorAll('.pop [role=menuitem]')].map(el => el.textContent)")
     assert "Rename" in items
     assert "Copy session ID" in items
+
+
+def _drag_to_project(page, source_id: str, project_path: str, *, drop: bool = True) -> dict:
+    """Dispatch HTML5 drag events from session row *source_id* onto project header *project_path*."""
+    return page.eval(f"""(() => {{
+        const src = document.querySelector('#sessions .row[data-session-id="{source_id}"]');
+        const dst = [...document.querySelectorAll('#sessions .proj-head')]
+            .find((el) => el.dataset.projectPath === {json.dumps(project_path)});
+        if (!src || !dst) return {{ found: false }};
+        const dt = new DataTransfer();
+        src.dispatchEvent(new DragEvent('dragstart', {{ bubbles: true, cancelable: true, dataTransfer: dt }}));
+        const over = new DragEvent('dragover', {{ bubbles: true, cancelable: true, dataTransfer: dt }});
+        dst.dispatchEvent(over);
+        const highlighted = dst.classList.contains('drop-target');
+        const allowed = over.defaultPrevented;
+        if ({'true' if drop else 'false'}) {{
+            dst.dispatchEvent(new DragEvent('drop', {{ bubbles: true, cancelable: true, dataTransfer: dt }}));
+        }} else {{
+            dst.dispatchEvent(new DragEvent('dragleave', {{ bubbles: true, cancelable: true, dataTransfer: dt }}));
+        }}
+        src.dispatchEvent(new DragEvent('dragend', {{ bubbles: true, cancelable: true, dataTransfer: dt }}));
+        return {{
+            found: true,
+            highlighted,
+            allowed,
+            afterEnd: dst.classList.contains('drop-target') || src.classList.contains('dragging'),
+        }};
+    }})()""")
+
+
+def test_drag_session_to_project_header_and_move_menu(client, chrome_page, tmp_path):
+    other_proj = (tmp_path / "OtherRepo").resolve()
+    other_proj.mkdir()
+    status, _ = client.request("/api/projects", {"path": str(other_proj)})
+    assert status == 200
+    status, created = client.request("/api/sessions", {"no_project": True})
+    assert status == 200, created
+    sid = created["id"]
+    d = session.sessions_dir() / sid
+    (d / "messages.json").write_text(json.dumps([{"time": time.time(), "text": "hello loose"}]), encoding="utf-8")
+    client.request(f"/api/sessions/{sid}/title", {"title": "Loose Idea"})
+
+    start(chrome_page, client, sid)
+    chrome_page.set_viewport(1440, 900)
+    chrome_page.wait_for(
+        f"Boolean(document.querySelector('#conversations .row[data-session-id=\"{sid}\"]'))"
+        f" && [...document.querySelectorAll('#projects .proj-head')]"
+        f".some(el => el.dataset.projectPath === {json.dumps(str(other_proj))})"
+    )
+
+    # 1. Drag from Conversations onto OtherRepo project header
+    res = _drag_to_project(chrome_page, sid, str(other_proj), drop=True)
+    assert res == {"found": True, "highlighted": True, "allowed": True, "afterEnd": False}
+    chrome_page.wait_for(
+        f"view.state?.project === {json.dumps(str(other_proj))}"
+        f" && Boolean(document.querySelector('#projects .row[data-session-id=\"{sid}\"]'))"
+    )
+    assert "Moved to OtherRepo" in chrome_page.eval("$('toasts').textContent")
+    assert chrome_page.eval("$('crumb').textContent") == "OtherRepo"
+    assert session.info(d).get("project") == str(other_proj)
+
+    # Dragging onto its own project header is ignored
+    same = _drag_to_project(chrome_page, sid, str(other_proj), drop=False)
+    assert same["found"] is True and same["highlighted"] is False and same["allowed"] is False
+
+    # 2. Move back to Conversations via #more -> More actions… -> Move to project…
+    click(chrome_page, "#more")
+    chrome_page.wait_for("Boolean(document.querySelector('.pop'))")
+    chrome_page.eval(
+        "[...document.querySelectorAll('.pop button')].find(b => b.textContent === 'More actions…').click()"
+    )
+    chrome_page.wait_for(
+        "[...document.querySelectorAll('.pop button')].some(b => b.textContent === 'Move to project…')"
+    )
+    chrome_page.eval(
+        "[...document.querySelectorAll('.pop button')].find(b => b.textContent === 'Move to project…').click()"
+    )
+    chrome_page.wait_for("dialog.open && dialog.querySelector('h2')?.textContent === 'Move to project'")
+    choices = chrome_page.eval("[...dialog.querySelectorAll('.choices button')].map(b => b.firstChild.textContent)")
+    assert "No project (Conversations)" in choices
+    assert "OtherRepo" not in choices
+    chrome_page.eval(
+        "[...dialog.querySelectorAll('.choices button')]"
+        ".find(b => b.firstChild.textContent === 'No project (Conversations)').click()"
+    )
+    chrome_page.wait_for(
+        f"view.state?.project === null"
+        f" && Boolean(document.querySelector('#conversations .row[data-session-id=\"{sid}\"]'))"
+    )
+    assert "Moved to Conversations" in chrome_page.eval("$('toasts').textContent")
+    assert chrome_page.eval("$('crumb').textContent") == "No project"
+    assert session.info(d).get("project") is None
+    assert not chrome_page.exceptions

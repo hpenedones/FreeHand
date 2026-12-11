@@ -794,6 +794,35 @@ def set_parent(d: Path, parent_id: str | None) -> None:
     _atomic_write_json(path, data)
 
 
+def set_project(d: Path, target_cwd: Path | None) -> dict[str, Any]:
+    """Move a session to *target_cwd* (or to an isolated workspace when None)."""
+    path = d / "session.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    old_project = project_path(data)
+    if target_cwd is None:
+        sid = str(data.get("id") or d.name)
+        new_cwd = (auth.home() / "workspaces" / sid).resolve()
+        new_cwd.mkdir(parents=True, exist_ok=True)
+        new_project: str | None = None
+        data.pop("worktree", None)
+    else:
+        new_cwd = target_cwd.resolve()
+        new_project = str(new_cwd)
+        if old_project != new_project:
+            data.pop("worktree", None)
+    data["project"] = new_project
+    data["cwd"] = str(new_cwd)
+    _atomic_write_json(path, data)
+    cfg_path = d / "config.json"
+    if cfg_path.is_file():
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(cfg, dict):
+            cfg["workdir"] = str(new_cwd)
+            cfg["project_instructions"] = trust(new_cwd) is True if target_cwd is not None else False
+            _atomic_write_json(cfg_path, cfg)
+    return data
+
+
 TITLE_PROMPT = ("You name conversations. Given the start of one, reply with a title for it and nothing else: at most "
                 "six words, in the language the person writes in, without quotes, Markdown or a full stop. Do not "
                 "call a tool.")
