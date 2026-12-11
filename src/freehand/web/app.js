@@ -101,6 +101,7 @@ const view = {
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
   recentShown: 0,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
+  selected: new Set(), lastSelected: null,
   assetTimer: null,
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
@@ -699,6 +700,30 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
     form.addEventListener("submit", (event) => { event.preventDefault(); done(input.value.trim() || null); });
     box.append(form);
     setTimeout(() => input.select());
+  });
+}
+
+function askTextarea(title, text, { placeholder = "", action = "OK", extra = null } = {}) {
+  return openDialog((box, done) => {
+    const form = el("form");
+    const area = el("textarea");
+    area.rows = 4;
+    area.placeholder = placeholder;
+    const row = el("div", "row");
+    const cancel = el("button", "btn", "Cancel"), ok = el("button", "btn ink", action);
+    cancel.type = "button";
+    cancel.addEventListener("click", () => done(null));
+    row.append(cancel, ok);
+    form.append(el("h2", "", title), el("p", "", text));
+    if (extra) form.append(extra);
+    form.append(area, row);
+    const submit = () => { const v = area.value.trim(); if (v) done(v); else area.focus(); };
+    form.addEventListener("submit", (event) => { event.preventDefault(); submit(); });
+    area.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); }
+    });
+    box.append(form);
+    setTimeout(() => area.focus());
   });
 }
 
@@ -3169,9 +3194,11 @@ function sessionRow(s, meta, tree = null) {
   const unread = !s.busy && s.updated > seen[s.id] + 1;
   const drafted = !s.busy && !unread && hasDraft(s.id);
   const row = el("div", "row" + (s.id === view.session ? " current" : "") + (s.busy ? " busy" : "")
-    + (s.pinned ? " pinned" : ""));
+    + (s.pinned ? " pinned" : "") + (view.selected.has(s.id) ? " selected" : ""));
+  row.dataset.sessionId = s.id;
   row.setAttribute("role", "button");
   if (s.id === view.session) row.setAttribute("aria-current", "page");
+  if (view.selected.has(s.id)) row.setAttribute("aria-selected", "true");
   row.classList.toggle("unread", unread);
   row.tabIndex = 0;
   const failed = canResumeSession(s);
@@ -3291,7 +3318,14 @@ function sessionRow(s, meta, tree = null) {
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
   row.append(name, ...extras, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
   const open = () => { $("app").classList.remove("nav"); drawSideButtons(); guard(openSession)(s.id); };
-  row.addEventListener("click", open);
+  row.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) {
+      event.preventDefault();
+      handleRowSelect(s.id, event);
+      return;
+    }
+    open();
+  });
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
   row.addEventListener("contextmenu", (event) => {
     event.preventDefault();
@@ -3525,6 +3559,7 @@ function drawSessionLists() {
     }
     if (!hits.length && !named.length) results.append(el("div", "empty", found ? "No session matches." : "Searching…"));
     drawActivity();
+    drawSelectionBar();
     return;
   }
   for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
@@ -3611,8 +3646,299 @@ function drawSessionLists() {
     }
   }
   drawActivity();
+  drawSelectionBar();
   drawTitle();
   markStuck();
+}
+
+// ---- sidebar multi-select & floating action bar -------------------------------------------------------------------
+function knownSessionMap() {
+  const map = new Map();
+  const add = (s, fallbackProject = "") => {
+    if (!s?.id || map.has(s.id)) return;
+    map.set(s.id, fallbackProject && !s.project ? { ...s, project: fallbackProject } : s);
+  };
+  for (const s of view.overview?.pinned || []) add(s);
+  for (const s of view.overview?.no_project?.sessions || []) add(s, "No project");
+  for (const p of view.overview?.projects || []) {
+    for (const s of p.sessions || []) add(s, p.name);
+  }
+  for (const s of view.overview?.recent || []) add(s);
+  for (const s of view.found?.hits || []) add(s);
+  return map;
+}
+
+function selectedSessions() {
+  const map = knownSessionMap();
+  const visible = [...$("sessions").querySelectorAll(".row[data-session-id]")].map((r) => r.dataset.sessionId);
+  const ordered = [];
+  const seenIds = new Set();
+  for (const id of visible) {
+    if (view.selected.has(id) && !seenIds.has(id)) {
+      seenIds.add(id);
+      ordered.push(map.get(id) || { id, title: id });
+    }
+  }
+  for (const id of view.selected) {
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      ordered.push(map.get(id) || { id, title: id });
+    }
+  }
+  return ordered;
+}
+
+function handleRowSelect(id, event) {
+  if (event.shiftKey) {
+    window.getSelection?.()?.removeAllRanges?.();
+    const rows = [...$("sessions").querySelectorAll(".row[data-session-id]")];
+    const ids = rows.map((r) => r.dataset.sessionId);
+    const to = ids.indexOf(id);
+    const anchorId = (view.lastSelected && ids.includes(view.lastSelected)) ? view.lastSelected
+      : (view.session && ids.includes(view.session)) ? view.session : id;
+    const from = ids.indexOf(anchorId);
+    if (from >= 0 && to >= 0) {
+      const [lo, hi] = from <= to ? [from, to] : [to, from];
+      for (let i = lo; i <= hi; i += 1) view.selected.add(ids[i]);
+    } else {
+      view.selected.add(id);
+    }
+    if (!view.lastSelected) view.lastSelected = anchorId;
+  } else {
+    if (view.selected.has(id)) view.selected.delete(id);
+    else view.selected.add(id);
+    view.lastSelected = id;
+  }
+  syncSelectionUI();
+}
+
+function clearSelection() {
+  if (!view.selected.size && !view.lastSelected) return;
+  view.selected.clear();
+  view.lastSelected = null;
+  syncSelectionUI();
+}
+
+function syncSelectionUI() {
+  for (const row of $("sessions").querySelectorAll(".row[data-session-id]")) {
+    const on = view.selected.has(row.dataset.sessionId);
+    row.classList.toggle("selected", on);
+    if (on) row.setAttribute("aria-selected", "true");
+    else row.removeAttribute("aria-selected");
+  }
+  drawSelectionBar();
+}
+
+function selectionSummaryList(items) {
+  const box = el("div", "sel-dialog-list");
+  for (const s of items) {
+    const line = el("div", "sel-dialog-item");
+    line.append(el("span", "sel-dialog-title", s.title || "(no title)"));
+    const meta = [s.project, s.branch].filter(Boolean).join(" · ");
+    if (meta) line.append(el("span", "sel-dialog-meta", meta));
+    box.append(line);
+  }
+  return box;
+}
+
+function formatSelectedSessionLine(s) {
+  const parts = [`- \`${s.id}\` — "${s.title || "(no title)"}"`];
+  if (s.project) {
+    parts.push(`project: ${s.project}${s.project_path ? ` (${s.project_path})` : ""}`);
+  }
+  if (s.branch) parts.push(`branch: ${s.branch}`);
+  if (Array.isArray(s.prs) && s.prs.length) {
+    const prText = s.prs.map((p) => {
+      const bits = [`#${p.number}`];
+      if (p.state) bits.push(p.state);
+      if (p.title) bits.push(`"${p.title}"`);
+      if (p.url) bits.push(p.url);
+      return bits.join(" ");
+    }).join("; ");
+    parts.push(`PRs: ${prText}`);
+  }
+  return parts.join(" | ");
+}
+
+async function createSeededSession(title, prompt) {
+  const made = await api("/api/sessions", { no_project: true });
+  const id = made.id;
+  if (title) await api(`/api/sessions/${id}/title`, { title: title.slice(0, 72) });
+  await api(`/api/sessions/${id}/message`, { text: prompt });
+  clearSelection();
+  $("app").classList.remove("nav");
+  drawSideButtons();
+  await openSession(id);
+  await loadOverview();
+}
+
+const coordinateSelected = guard(async () => {
+  const items = selectedSessions();
+  if (!items.length) return;
+  const goal = await askTextarea(
+    `Coordinate ${plural(items.length, "session")}`,
+    "What should these sessions achieve together?",
+    {
+      placeholder: "Describe the shared goal, dependencies, or handoffs…",
+      action: "Coordinate",
+      extra: selectionSummaryList(items),
+    },
+  );
+  if (!goal) return;
+  const firstLine = goal.split(/\r?\n/)[0].trim();
+  const title = firstLine ? `Coordinate: ${firstLine}` : `Coordinate ${plural(items.length, "session")}`;
+  const listing = items.map(formatSelectedSessionLine).join("\n");
+  const prompt = [
+    "Coordinate the following Freehand sessions to achieve this goal:",
+    "",
+    goal,
+    "",
+    "Selected sessions:",
+    listing,
+    "",
+    "Use `~/.freehand/skills/sessions/child.py` to coordinate them:",
+    "- Read each session first (`~/.freehand/skills/sessions/child.py read <id>`) to understand its state.",
+    '- Send targeted instructions or questions (`~/.freehand/skills/sessions/child.py send <id> "<message>"`).',
+    "- Wait for replies (`~/.freehand/skills/sessions/child.py wait <id>`) until the goal is achieved.",
+  ].join("\n");
+  await createSeededSession(title, prompt);
+});
+
+const synthesizeSelected = guard(async () => {
+  const items = selectedSessions();
+  if (!items.length) return;
+  const title = `Synthesize ${plural(items.length, "session")}`;
+  const listing = items.map(formatSelectedSessionLine).join("\n");
+  const prompt = [
+    "Read the following Freehand sessions and produce a unified summary and comparison table covering their",
+    "goals, approaches, key findings/changes, status, and open issues or next steps.",
+    "",
+    "Selected sessions:",
+    listing,
+    "",
+    "Read each session via `~/.freehand/skills/sessions/child.py read <id>` (use `-n` if more turns are needed)",
+    "before writing the synthesis.",
+  ].join("\n");
+  await createSeededSession(title, prompt);
+});
+
+const broadcastSelected = guard(async () => {
+  const items = selectedSessions();
+  if (!items.length) return;
+  const text = await askTextarea(
+    `Broadcast to ${plural(items.length, "session")}`,
+    "Send the same message to every selected session.",
+    {
+      placeholder: "Message to send to all selected sessions…",
+      action: "Send to all",
+      extra: selectionSummaryList(items),
+    },
+  );
+  if (!text) return;
+  const results = await Promise.allSettled(
+    items.map((s) => api(`/api/sessions/${s.id}/message`, { text })),
+  );
+  const ok = results.filter((r) => r.status === "fulfilled").length;
+  if (!ok) {
+    const firstErr = results.find((r) => r.status === "rejected");
+    throw firstErr?.reason || new Error("Could not send message to selected sessions.");
+  }
+  clearSelection();
+  toast(ok === items.length ? `Sent to ${plural(ok, "session")}` : `Sent to ${ok} of ${items.length} sessions`);
+  await loadOverview();
+});
+
+const resumeSelected = guard(async () => {
+  const failedIds = selectedSessions().filter((s) => canResumeSession(s)).map((s) => s.id);
+  if (!failedIds.length) return;
+  const results = await Promise.allSettled(
+    failedIds.map((id) => api(`/api/sessions/${id}/message`, { text: RESUME_TEXT })),
+  );
+  const ok = results.filter((r) => r.status === "fulfilled").length;
+  if (!ok) {
+    const firstErr = results.find((r) => r.status === "rejected");
+    throw firstErr?.reason || new Error("Could not resume selected sessions.");
+  }
+  clearSelection();
+  toast(ok === failedIds.length ? `Resumed ${plural(ok, "session")}`
+    : `Resumed ${ok} of ${failedIds.length} sessions`);
+  await loadOverview();
+});
+
+const archiveSelected = guard(async () => {
+  const items = selectedSessions();
+  if (!items.length) return;
+  const results = await Promise.allSettled(
+    items.map((s) => api(`/api/sessions/${s.id}/flag`, { name: "archived", on: true }).then((data) => ({
+      id: s.id, data,
+    }))),
+  );
+  const archived = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  if (!archived.length) {
+    const firstErr = results.find((r) => r.status === "rejected");
+    throw firstErr?.reason || new Error("Could not archive selected sessions.");
+  }
+  for (const item of archived) {
+    if (item.id === view.session && item.data?.state) setState(item.data.state);
+  }
+  clearSelection();
+  await loadOverview();
+  if (view.found) find.dispatchEvent(new Event("input"));
+  const archivedIds = archived.map((a) => a.id);
+  const undo = guard(async () => {
+    const restored = await Promise.allSettled(
+      archivedIds.map((id) => api(`/api/sessions/${id}/flag`, { name: "archived", on: false }).then((data) => ({
+        id, data,
+      }))),
+    );
+    for (const r of restored) {
+      if (r.status === "fulfilled" && r.value.id === view.session && r.value.data?.state) {
+        setState(r.value.data.state);
+      }
+    }
+    await loadOverview();
+    if (view.found) find.dispatchEvent(new Event("input"));
+    toast(`Restored ${plural(archivedIds.length, "session")}`);
+  });
+  toast(archived.length === items.length ? `Archived ${plural(archived.length, "session")}`
+    : `Archived ${archived.length} of ${items.length} sessions`, ["Undo", undo]);
+});
+
+function drawSelectionBar() {
+  const bar = $("selection-bar");
+  if (!bar) return;
+  const count = view.selected.size;
+  bar.hidden = count === 0;
+  if (!count) { bar.replaceChildren(); return; }
+  const items = selectedSessions();
+  const failedCount = items.filter((s) => canResumeSession(s)).length;
+  const head = el("div", "sel-head");
+  head.append(el("span", "sel-count", `${count} selected`));
+  const clearBtn = el("button", "icon sel-clear");
+  clearBtn.id = "sel-clear";
+  clearBtn.type = "button";
+  clearBtn.title = "Clear selection (Esc)";
+  clearBtn.setAttribute("aria-label", "Clear selection");
+  clearBtn.append(icon("close"));
+  clearBtn.addEventListener("click", clearSelection);
+  head.append(clearBtn);
+
+  const actions = el("div", "sel-actions");
+  const addBtn = (id, label, ico, handler, cls = "") => {
+    const b = el("button", `sel-btn ${cls}`.trim());
+    b.id = id;
+    b.type = "button";
+    if (ico) b.append(icon(ico));
+    b.append(el("span", "", label));
+    b.addEventListener("click", handler);
+    actions.append(b);
+  };
+  addBtn("sel-coordinate", "Coordinate", "git", coordinateSelected, "primary");
+  addBtn("sel-synthesize", "Synthesize", "overview", synthesizeSelected);
+  addBtn("sel-broadcast", "Broadcast", "send", broadcastSelected);
+  if (failedCount > 0) addBtn("sel-resume", `Resume (${failedCount})`, "play", resumeSelected, "resume");
+  addBtn("sel-archive", "Archive", "inbox", archiveSelected);
+  bar.replaceChildren(head, actions);
 }
 
 // The sidebar's section headings stay in sight: one whose list is above the fold stacks at the top, one whose list is
@@ -6969,6 +7295,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !dialog.open) {
     if (document.querySelector(".pop")) leaveMenu();
     else if (!$("findbar").hidden) closeFind();
+    else if (view.selected.size) clearSelection();
     else if (app.classList.contains("nav") && sideOver()) { app.classList.remove("nav"); drawSideButtons(); }
     else if (view.drawer) closeDrawer();
     else if (view.shelling) api(at("interrupt"), {}).catch(() => {});
