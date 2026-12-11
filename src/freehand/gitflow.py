@@ -446,6 +446,26 @@ _REPO_META_CACHE: dict[str, tuple[float, tuple[Path | None, str, str, str | None
 _REPO_META_TTL = 30.0
 
 
+def _primary_remote(root: Path, branch: str, remotes: list[str]) -> tuple[str, str | None]:
+    """Pick the best web remote for *root*: tracked remote for current/default branch, then fork, then origin."""
+    if not remotes:
+        return "", None
+    candidates: list[str] = []
+    for b in dict.fromkeys(b for b in (branch, "main", "master") if b):
+        tracked = _try(root, "config", "--get", f"branch.{b}.remote")
+        if tracked in remotes:
+            candidates.append(tracked)
+    for preferred in ("fork", "origin"):
+        if preferred in remotes:
+            candidates.append(preferred)
+    candidates.extend(remotes)
+    for name in dict.fromkeys(candidates):
+        url = web_url(_try(root, "remote", "get-url", name))
+        if url:
+            return name, url
+    return "", None
+
+
 def _repo_meta(cwd: Path | None) -> tuple[Path | None, str, str, str | None]:
     """Cached (root, branch, default_base, web_url) for a Git repo with a web remote."""
     if not cwd or not cwd.is_dir():
@@ -463,10 +483,10 @@ def _repo_meta(cwd: Path | None) -> tuple[Path | None, str, str, str | None]:
         root = None
     if root is not None:
         remotes = _try(root, "remote").splitlines()
-        remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
-        url = web_url(_try(root, "remote", "get-url", remote)) if remote else None
-        if url:
-            result = (root, _try(root, "branch", "--show-current"), default_branch(root, remote), url)
+        cur_branch = _try(root, "branch", "--show-current")
+        remote, url = _primary_remote(root, cur_branch, remotes)
+        if remote and url:
+            result = (root, cur_branch, default_branch(root, remote), url)
     with _PR_CACHE_LOCK:
         _REPO_META_CACHE[key] = (now, result)
     return result
