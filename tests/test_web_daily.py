@@ -471,3 +471,18 @@ def test_quote_menu_closes_on_outside_click_and_send_clears_draft_images(daily):
     })()""")
     daily.wait_for("!view.sending")
     assert daily.eval("!(draftKey() in JSON.parse(localStorage.getItem('freehand.draftImages') || '{}'))")
+
+
+def test_mermaid_code_block_renders_svg_diagram_with_source_toggle(daily):
+    import json
+    sample = "```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```"
+    daily.eval(f"show({{type:'assistant', text:{json.dumps(sample)}, n:0}});")
+    daily.wait_for("Boolean(log.querySelector('.mermaid-stage svg'))")
+    assert daily.eval("log.querySelector('.code.mermaid-block').classList.contains('show-preview')")
+    # Toggle to Source and back to Preview
+    daily.eval("log.querySelector('.code.mermaid-block [data-preview]').click()")
+    assert daily.eval("!log.querySelector('.code.mermaid-block').classList.contains('show-preview')")
+    assert daily.eval("log.querySelector('.code.mermaid-block [data-preview]').textContent") == "Preview"
+    daily.eval("log.querySelector('.code.mermaid-block [data-preview]').click()")
+    assert daily.eval("log.querySelector('.code.mermaid-block').classList.contains('show-preview')")
+    assert not daily.exceptions

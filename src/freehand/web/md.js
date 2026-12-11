@@ -330,14 +330,19 @@ function svgDataUrl(code) {
 }
 
 function codeBlock(code, lang, opts = {}) {
-  const isSvg = opts.preview !== false && /^svg$/i.test(String(lang || "").trim())
+  const normLang = String(lang || "").trim().toLowerCase();
+  const isSvg = opts.preview !== false && normLang === "svg"
     && /<svg[\s>]/i.test(code) && /<\/svg>/i.test(code);
-  const toggle = isSvg
-    ? `<button type="button" data-preview title="Show SVG source" aria-label="Toggle SVG preview">Source</button>`
+  const isMermaid = opts.preview !== false && normLang === "mermaid" && Boolean(String(code || "").trim());
+  const previewable = isSvg || isMermaid;
+  const toggle = previewable
+    ? `<button type="button" data-preview title="Show source" aria-label="Toggle preview">Source</button>`
     : "";
   const stage = isSvg
-    ? `<div class="svg-stage"><img class="svg-preview" alt="SVG preview" src="${svgDataUrl(code)}"></div>` : "";
-  return `<div class="code${isSvg ? " svg-block show-preview" : ""}"><div class="code-bar"><span>${esc(lang || "")}</span>`
+    ? `<div class="svg-stage"><img class="svg-preview" alt="SVG preview" src="${svgDataUrl(code)}"></div>`
+    : isMermaid ? `<div class="mermaid-stage"><span class="mermaid-loading">Rendering diagram…</span></div>` : "";
+  const extraCls = isSvg ? " svg-block show-preview" : isMermaid ? " mermaid-block show-preview" : "";
+  return `<div class="code${extraCls}"><div class="code-bar"><span>${esc(lang || "")}</span>`
     + `<span class="code-tools">${toggle}<button type="button" data-wrap title="Wrap lines" aria-label="Wrap lines"`
     + ` aria-pressed="false">${glyph("wrap")}</button><button type="button" data-copy title="Copy code"`
     + ` aria-label="Copy code">${glyph("copy")}</button></span></div>`

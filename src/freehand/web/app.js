@@ -1582,7 +1582,55 @@ function showPictures(pictures, at) {
   }, "picture").finally(() => cleanup());
 }
 
+let mermaidPromise = null, mermaidSeq = 0;
+function loadMermaid() {
+  if (window.mermaid) return Promise.resolve(window.mermaid);
+  if (!mermaidPromise) {
+    mermaidPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "/mermaid.min.js";
+      s.onload = () => (window.mermaid ? resolve(window.mermaid) : reject(new Error("Mermaid did not load")));
+      s.onerror = () => { mermaidPromise = null; reject(new Error("Could not load Mermaid")); };
+      document.head.append(s);
+    });
+  }
+  return mermaidPromise;
+}
+
+function renderMermaidBlocks(root) {
+  const blocks = [...root.querySelectorAll(".code.mermaid-block")];
+  if (!blocks.length) return;
+  const dark = document.documentElement.dataset.theme === "dark"
+    || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+  const theme = dark ? "dark" : "default";
+  void loadMermaid().then(async (m) => {
+    m.initialize({ startOnLoad: false, securityLevel: "strict", theme, suppressErrorRendering: true });
+    for (const block of blocks) {
+      if (!block.isConnected) continue;
+      const source = block.querySelector("code")?.textContent?.trim() || "";
+      const stage = block.querySelector(".mermaid-stage");
+      if (!source || !stage) continue;
+      const key = `${theme}:${source}`;
+      if (block.dataset.mermaidKey === key) continue;
+      try {
+        const { svg } = await m.render(`fh-mmd-${++mermaidSeq}`, source);
+        if (!block.isConnected) continue;
+        stage.innerHTML = svg;
+        block.dataset.mermaidKey = key;
+      } catch {
+        // Incomplete while streaming or invalid syntax: keep previous SVG if any, otherwise show source cleanly.
+        if (!stage.querySelector("svg")) {
+          block.classList.remove("show-preview");
+          const btn = block.querySelector("[data-preview]");
+          if (btn) { btn.textContent = "Preview"; btn.title = "Show preview"; }
+        }
+      }
+    }
+  }).catch(() => {});
+}
+
 function bindReplyImages(node) {
+  renderMermaidBlocks(node);
   for (const img of node.querySelectorAll("img.md-img:not([src])")) {
     if (!view.session) { img.replaceWith(img.alt || img.dataset.path); continue; }
     img.loading = "lazy";
@@ -2170,6 +2218,12 @@ function renderMarkdown(node, text) {
       const prevStage = previous.querySelector(".svg-stage");
       if (nextStage && prevStage) prevStage.replaceWith(nextStage);
       else if (nextStage) previous.querySelector("pre").before(nextStage);
+    } else if (block.classList.contains("mermaid-block") && !previous.classList.contains("mermaid-block")) {
+      previous.classList.add("mermaid-block", "show-preview");
+      const nextBtn = block.querySelector("[data-preview]");
+      if (nextBtn) previous.querySelector(".code-tools")?.prepend(nextBtn);
+      const nextStage = block.querySelector(".mermaid-stage");
+      if (nextStage) previous.querySelector("pre").before(nextStage);
     }
     block.replaceWith(previous);
   });
@@ -6772,7 +6826,8 @@ for (const node of [log, $("drawer-body")]) node.addEventListener("click", (even
   else if (button.hasAttribute("data-preview")) {
     const shown = block.classList.toggle("show-preview");
     button.textContent = shown ? "Source" : "Preview";
-    button.title = shown ? "Show SVG source" : "Show SVG preview";
+    button.title = shown ? "Show source" : "Show preview";
+    if (shown && block.classList.contains("mermaid-block")) renderMermaidBlocks(block.parentElement || log);
   } else {
     const reading = readingPosition();
     const wrapped = block.classList.toggle("wrap");
