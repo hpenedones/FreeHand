@@ -158,16 +158,18 @@ async function testCaptureScreen() {
   });
   assert.equal(cancelled, null);
 
-  // Missing Screen Recording permission produces a friendly hint.
-  await assert.rejects(
-    captureMod.captureScreen({
-      platform: "darwin",
-      os: { tmpdir: () => "/tmp" },
-      execFile(_cmd, _args, _opts, cb) { cb(new Error("could not create image from display")); },
-      fs: { promises: { unlink: async () => {} } },
-    }),
-    /Screen Recording permission is required/,
-  );
+  // Missing Screen Recording permission produces a friendly hint for display, rect, and window captures.
+  for (const kind of ["display", "rect", "window"]) {
+    await assert.rejects(
+      captureMod.captureScreen({
+        platform: "darwin",
+        os: { tmpdir: () => "/tmp" },
+        execFile(_cmd, _args, _opts, cb) { cb(new Error(`could not create image from ${kind}`)); },
+        fs: { promises: { unlink: async () => {} } },
+      }),
+      /Screen Recording permission is required.*toggle it off and back on/,
+    );
+  }
 
   // Failed screencapture cleans up and rejects.
   let cleanedOnFail = false;

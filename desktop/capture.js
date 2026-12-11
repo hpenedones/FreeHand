@@ -73,10 +73,10 @@ async function captureScreen({
       execFile("screencapture", ["-i", "-x", tmpFile], { timeout: 120000 }, (error, _stdout, stderr) => {
         if (!error) { resolve(); return; }
         const detail = `${stderr || ""} ${error.message || ""}`.toLowerCase();
-        if (detail.includes("could not create image from display")) {
+        if (/could not create image from (display|rect|window)/.test(detail)) {
           reject(new Error(
             "Screen Recording permission is required. Enable Freehand in System Settings → Privacy & Security → " +
-            "Screen & System Audio Recording.",
+            "Screen & System Audio Recording (if already enabled after an update, toggle it off and back on).",
           ));
           return;
         }
