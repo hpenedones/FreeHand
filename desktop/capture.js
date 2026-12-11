@@ -70,12 +70,26 @@ async function captureScreen({
   const tmpFile = path.join(os.tmpdir(), `freehand-capture-${id}.png`);
   try {
     await new Promise((resolve, reject) => {
-      execFile("screencapture", ["-x", tmpFile], { timeout: 15000 }, (error) => {
-        if (error) reject(new Error(error.message || "Could not capture the screen."));
-        else resolve();
+      execFile("screencapture", ["-i", "-x", tmpFile], { timeout: 120000 }, (error, _stdout, stderr) => {
+        if (!error) { resolve(); return; }
+        const detail = `${stderr || ""} ${error.message || ""}`.toLowerCase();
+        if (detail.includes("could not create image from display")) {
+          reject(new Error(
+            "Screen Recording permission is required. Enable Freehand in System Settings → Privacy & Security → " +
+            "Screen & System Audio Recording.",
+          ));
+          return;
+        }
+        reject(new Error(error.message || "Could not capture the screen."));
       });
     });
-    const raw = await fs.promises.readFile(tmpFile);
+    let raw;
+    try {
+      raw = await fs.promises.readFile(tmpFile);
+    } catch (error) {
+      if (error && error.code === "ENOENT") return null;  // user pressed Esc to cancel selection
+      throw error;
+    }
     let bytes = raw;
     let name = "screenshot.png";
     let mimeType = "image/png";
