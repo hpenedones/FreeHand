@@ -2158,6 +2158,19 @@ function renderMarkdown(node, text) {
     const code = previous.querySelector("code"), next = block.querySelector("code");
     if (code.innerHTML !== next.innerHTML) code.innerHTML = next.innerHTML;
     previous.querySelector(".code-bar > span").textContent = block.querySelector(".code-bar > span").textContent;
+    if (block.classList.contains("svg-block")) {
+      const wasSvg = previous.classList.contains("svg-block");
+      previous.classList.add("svg-block");
+      if (!wasSvg) {
+        previous.classList.add("show-preview");
+        const nextBtn = block.querySelector("[data-preview]");
+        if (nextBtn) previous.querySelector(".code-tools")?.prepend(nextBtn);
+      }
+      const nextStage = block.querySelector(".svg-stage");
+      const prevStage = previous.querySelector(".svg-stage");
+      if (nextStage && prevStage) prevStage.replaceWith(nextStage);
+      else if (nextStage) previous.querySelector("pre").before(nextStage);
+    }
     block.replaceWith(previous);
   });
   const images = new Map();
@@ -2419,18 +2432,26 @@ function drawFilePreview() {
       if (tab.data.cut) panel.append(el("p", "lede", "More rows available in the downloaded file."));
     } else {
       const md = /\.(md|markdown)$/i.test(tab.data.name);
-      const body = el("div", md && !tab.source ? "say preview-markdown" : "preview-source");
+      const svg = /\.svg$/i.test(tab.data.name);
+      const body = el("div", (md || svg) && !tab.source ? "say preview-markdown" : "preview-source");
       if (md && !tab.source) {
         body.innerHTML = markdown(tab.data.text);
         bindReplyImages(body);
-      } else body.innerHTML = codeBlock(tab.data.text, tab.data.name.split(".").pop());
+      } else if (svg && !tab.source) {
+        const stage = el("div", "svg-stage file-svg");
+        const img = el("img", "svg-preview");
+        img.alt = tab.data.name;
+        img.src = svgDataUrl(tab.data.text);
+        stage.append(img);
+        body.append(stage);
+      } else body.innerHTML = codeBlock(tab.data.text, tab.data.name.split(".").pop(), { preview: false });
       panel.append(el("p", "lede", `Read only · ${fileSize(tab.data.size)}`), body);
     }
   }
-  if (tab.data?.kind === "html" || (tab.data?.kind === "text" && /\.(md|markdown)$/i.test(tab.data.name))) {
+  if (tab.data?.kind === "html" || (tab.data?.kind === "text" && /\.(md|markdown|svg)$/i.test(tab.data.name))) {
     const mode = el("button", "preview-mode", tab.source ? "Rendered" : "Source");
     mode.type = "button";
-    const language = tab.data.kind === "html" ? "HTML" : "Markdown";
+    const language = tab.data.kind === "html" ? "HTML" : /\.svg$/i.test(tab.data.name) ? "SVG" : "Markdown";
     mode.setAttribute("aria-label", tab.source ? `Show rendered ${language}` : `Show ${language} source`);
     mode.addEventListener("click", () => {
       savePreviewScroll();
@@ -6744,11 +6765,15 @@ log.addEventListener("scroll", followScroll);
 initPanelResize();
 conversationTimeline(log, () => { view.stuck = false; syncLatest(); });
 for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-copy], [data-wrap]");
+  const button = event.target.closest("[data-copy], [data-wrap], [data-preview]");
   if (!button) return;
   const block = button.closest(".code");
   if (button.hasAttribute("data-copy")) copy(block.querySelector("code").textContent, "code copied", button);
-  else {
+  else if (button.hasAttribute("data-preview")) {
+    const shown = block.classList.toggle("show-preview");
+    button.textContent = shown ? "Source" : "Preview";
+    button.title = shown ? "Show SVG source" : "Show SVG preview";
+  } else {
     const reading = readingPosition();
     const wrapped = block.classList.toggle("wrap");
     button.setAttribute("aria-pressed", String(wrapped));

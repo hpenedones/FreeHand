@@ -1494,3 +1494,19 @@ def test_sse_mid_stream_connect_replays_already_streamed_text_prefix(project):
             assert seen[2]["type"] == "text" and seen[2]["delta"] == "3. Third"
     finally:
         c.busy = False
+
+
+def test_svg_image_file_is_served_with_sandbox_csp(project):
+    import urllib.request
+
+    project.request("/api/trust", {"cwd": str(project.hub.cwd), "trusted": True})
+    status, created = project.request("/api/sessions", {"cwd": str(project.hub.cwd)})
+    assert status == 200
+    sid = created["id"]
+    (project.hub.cwd / "tux.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>')
+    req = urllib.request.Request(f"{project.base}/api/sessions/{sid}/file?path=tux.svg",
+                                 headers={"Authorization": f"Bearer {project.hub.token}"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        assert resp.headers.get("Content-Type") == "image/svg+xml"
+        assert "sandbox" in (resp.headers.get("Content-Security-Policy") or "")
+        assert b"<svg" in resp.read()

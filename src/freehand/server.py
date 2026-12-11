@@ -1166,7 +1166,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, path.read_bytes(), kind[path.suffix[1:]], {"Cache-Control": "private, max-age=86400"})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "file":
             data, kind = hub.controller(parts[2]).image_file(query.get("path", ""))
-            self.reply(200, data, kind, {"Cache-Control": "no-store"})
+            headers = {"Cache-Control": "no-store"}
+            if kind == "image/svg+xml":
+                headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+            self.reply(200, data, kind, headers)
         elif (len(parts) == 4 and parts[:2] == ["api", "sessions"]
               and parts[3] in ("file-info", "file-preview", "download")):
             path = linked_file(hub.controller(parts[2]), query.get("path", ""))

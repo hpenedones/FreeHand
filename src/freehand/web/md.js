@@ -323,12 +323,25 @@ function highlight(code, lang) {
   return out.join("");
 }
 
-function codeBlock(code, lang) {
-  return `<div class="code"><div class="code-bar"><span>${esc(lang || "")}</span>`
-    + `<span class="code-tools"><button type="button" data-wrap title="Wrap lines" aria-label="Wrap lines"`
+function svgDataUrl(code) {
+  let xml = String(code || "").trim();
+  if (!/\bxmlns\s*=/.test(xml)) xml = xml.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+}
+
+function codeBlock(code, lang, opts = {}) {
+  const isSvg = opts.preview !== false && /^svg$/i.test(String(lang || "").trim())
+    && /<svg[\s>]/i.test(code) && /<\/svg>/i.test(code);
+  const toggle = isSvg
+    ? `<button type="button" data-preview title="Show SVG source" aria-label="Toggle SVG preview">Source</button>`
+    : "";
+  const stage = isSvg
+    ? `<div class="svg-stage"><img class="svg-preview" alt="SVG preview" src="${svgDataUrl(code)}"></div>` : "";
+  return `<div class="code${isSvg ? " svg-block show-preview" : ""}"><div class="code-bar"><span>${esc(lang || "")}</span>`
+    + `<span class="code-tools">${toggle}<button type="button" data-wrap title="Wrap lines" aria-label="Wrap lines"`
     + ` aria-pressed="false">${glyph("wrap")}</button><button type="button" data-copy title="Copy code"`
     + ` aria-label="Copy code">${glyph("copy")}</button></span></div>`
-    + `<pre><code>${highlight(code, lang)}</code></pre></div>`;
+    + `${stage}<pre><code>${highlight(code, lang)}</code></pre></div>`;
 }
 
 // ---- math -----------------------------------------------------------------------------------------------------------

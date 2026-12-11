@@ -1147,6 +1147,8 @@ class Controller:
             raise ApiError(413, "The image is too large to show.")
         data = path.read_bytes()
         kind = image_mime(data)
+        if not kind and path.suffix.lower() == ".svg" and b"<svg" in data[:1024].lower():
+            kind = "image/svg+xml"
         if not kind:
             raise ApiError(404, "That is not an image.")
         return data, kind

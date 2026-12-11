@@ -430,3 +430,13 @@ def test_streaming_markdown_table_row_never_pops_out_or_changes_column_count():
         assert "<p>" not in html, f"row popped out into <p> at prefix {row[:n]!r}: {html}"
         tbody = html.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
         assert tbody.count("<td>") == 3, f"expected 3 cells at prefix {row[:n]!r}: {tbody}"
+
+
+def test_svg_code_block_renders_sandboxed_img_preview_with_source_toggle():
+    html = markdown("```svg\n<svg viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>\n```")
+    assert 'class="code svg-block show-preview"' in html
+    assert 'data-preview' in html
+    assert 'src="data:image/svg+xml;charset=utf-8,' in html
+    # Incomplete streaming SVG stays in source mode until </svg> arrives
+    partial = markdown("```svg\n<svg viewBox=\"0 0 10 10\"><circle cx=\"5\"")
+    assert "svg-block" not in partial
