@@ -125,7 +125,7 @@ async function testCaptureScreen() {
     },
   });
   assert.equal(calls[0][0], "screencapture");
-  assert.equal(calls[0][1][0], "-x");
+  assert.deepEqual(calls[0][1].slice(0, 2), ["-i", "-x"]);
   assert.equal(shot.name, "screenshot.png");
   assert.equal(shot.data, fakePng.toString("base64"));
   assert.equal(shot.thumbnail, "data:image/png;base64,thumb-160");
@@ -143,6 +143,31 @@ async function testCaptureScreen() {
   assert.equal(shrunk.name, "screenshot.jpg");
   assert.equal(shrunk.mimeType, "image/jpeg");
   assert.equal(shrunk.data, Buffer.from("shrunk-jpeg").toString("base64"));
+
+  // Cancelling interactive selection (Esc -> no file written) returns null cleanly.
+  const cancelled = await captureMod.captureScreen({
+    platform: "darwin",
+    os: { tmpdir: () => "/tmp" },
+    execFile(_cmd, _args, _opts, cb) { cb(null); },
+    fs: {
+      promises: {
+        readFile: async () => { const err = new Error("no file"); err.code = "ENOENT"; throw err; },
+        unlink: async () => {},
+      },
+    },
+  });
+  assert.equal(cancelled, null);
+
+  // Missing Screen Recording permission produces a friendly hint.
+  await assert.rejects(
+    captureMod.captureScreen({
+      platform: "darwin",
+      os: { tmpdir: () => "/tmp" },
+      execFile(_cmd, _args, _opts, cb) { cb(new Error("could not create image from display")); },
+      fs: { promises: { unlink: async () => {} } },
+    }),
+    /Screen Recording permission is required/,
+  );
 
   // Failed screencapture cleans up and rejects.
   let cleanedOnFail = false;

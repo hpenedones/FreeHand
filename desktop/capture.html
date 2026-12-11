@@ -321,9 +321,11 @@
     updateControls();
     try {
       const shot = await api.screenshot();
-      setScreenshot(shot);
+      if (shot) setScreenshot(shot);
     } catch (err) {
-      setError(err?.message || "Could not capture the screen.");
+      const msg = String(err?.message || "Could not capture the screen.")
+        .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "");
+      setError(msg);
     } finally {
       busy = false;
       updateControls();
