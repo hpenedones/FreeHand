@@ -207,7 +207,7 @@ async function testQuickCaptureLifecycle() {
   // Register and unregister shortcut.
   assert.equal(qc.registerShortcut(), true);
   assert.equal(qc.isRegistered, true);
-  assert.ok(registered.has("Alt+Space"));
+  assert.ok(registered.has("Alt+Shift+Space"));
 
   // Trigger shortcut -> opens window on macOS as floating panel.
   await qc.toggle();
@@ -291,7 +291,7 @@ async function testQuickCaptureLifecycle() {
 
   // Unregister & close cleanly.
   qc.unregisterShortcut();
-  assert.deepEqual(unregistered, ["Alt+Space"]);
+  assert.deepEqual(unregistered, ["Alt+Shift+Space"]);
   assert.equal(qc.isRegistered, false);
   qc.close();
   assert.equal(qc.window, null);
@@ -305,7 +305,7 @@ async function testQuickCaptureLifecycle() {
     log: (...args) => logs.push(args.join(" ")),
   });
   assert.equal(failing.registerShortcut(), false);
-  assert.ok(logs.some((msg) => msg.includes("Alt+Space")));
+  assert.ok(logs.some((msg) => msg.includes("Alt+Shift+Space")));
 }
 
 async function testPreloadAndMainIntegration() {
@@ -341,7 +341,7 @@ async function testPreloadAndMainIntegration() {
   assert.deepEqual(invoked, [["capture-load"], ["capture-screenshot"], ["capture-submit", { text: "hi" }]]);
   assert.deepEqual(sent, [["capture-hide"], ["capture-resize", 210]]);
 
-  // Verify main.js registers Alt+Space on ready, exposes Quick Capture menu item, and unregisters on will-quit.
+  // Verify main.js registers Alt+Shift+Space on ready, exposes Quick Capture menu item, and unregisters on will-quit.
   const appEvents = new Map();
   const registered = [];
   const unregistered = [];
@@ -403,15 +403,15 @@ async function testPreloadAndMainIntegration() {
   assert.ok(listened.has("capture-resize"));
 
   await appEvents.get("ready")();
-  assert.deepEqual(registered, ["Alt+Space"]);
+  assert.deepEqual(registered, ["Alt+Shift+Space"]);
   const windowMenu = menuTemplate.find((item) => item.label === "Window");
   assert.ok(windowMenu);
   const captureItem = windowMenu.submenu.find((item) => item.label === "Quick Capture");
   assert.ok(captureItem);
-  assert.equal(captureItem.accelerator, "Alt+Space");
+  assert.equal(captureItem.accelerator, "Alt+Shift+Space");
 
   appEvents.get("will-quit")();
-  assert.deepEqual(unregistered, ["Alt+Space"]);
+  assert.deepEqual(unregistered, ["Alt+Shift+Space"]);
 }
 
 (async () => {

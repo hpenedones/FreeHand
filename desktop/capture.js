@@ -1,4 +1,4 @@
-// Global quick-capture floating bar (Option+Space on macOS): starts a new Freehand session from any app without
+// Global quick-capture floating bar (Option+Shift+Space on macOS): starts a new Freehand session from any app without
 // switching away from the current window, optionally attaching a screenshot.
 const { execFile: defaultExecFile } = require("node:child_process");
 const crypto = require("node:crypto");
@@ -6,7 +6,7 @@ const defaultFs = require("node:fs");
 const defaultOs = require("node:os");
 const path = require("node:path");
 
-const SHORTCUT = "Alt+Space";
+const SHORTCUT = "Alt+Shift+Space";
 const WIDTH = 620;
 const MIN_HEIGHT = 176;
 const MAX_HEIGHT = 360;

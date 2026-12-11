@@ -46,7 +46,7 @@ const context = vm.createContext({
     }
     if (name === "./capture") {
       return {
-        SHORTCUT: "Alt+Space",
+        SHORTCUT: "Alt+Shift+Space",
         createQuickCapture: () => ({ registerShortcut() {}, unregisterShortcut() {}, toggle() {}, close() {} }),
       };
     }

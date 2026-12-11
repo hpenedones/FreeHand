@@ -80,7 +80,7 @@ function harness(first) {
       if (name === "./notice") return { createNotices: () => ({ close() {} }) };
       if (name === "./capture") {
         return {
-          SHORTCUT: "Alt+Space",
+          SHORTCUT: "Alt+Shift+Space",
           createQuickCapture: () => ({ registerShortcut() {}, unregisterShortcut() {}, toggle() {}, close() {} }),
         };
       }
