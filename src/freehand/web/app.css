@@ -1902,3 +1902,11 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .review-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-rm { width: 20px; height: 20px; flex: none; color: var(--faint); }
 .review-rm:hover { color: var(--ink); }
+
+.kind-badge { display: inline-flex; align-items: center; font-size: 10px; font-weight: 600;
+  line-height: 16px; padding: 0 6px; border-radius: 999px; flex: none; vertical-align: 1px; }
+.kind-badge.review { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); }
+#sessions .row .name .kind-badge { margin-right: 6px; }
+#head .kind-badge { margin-right: 6px; }
+#head .kind-badge[hidden] { display: none; }

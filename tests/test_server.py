@@ -1431,3 +1431,30 @@ def test_overview_recent_orders_by_updated_respects_hidden_archived_and_paginati
         assert [r["id"] for r in paged["recent"]] == [s_old_asked, s_loose]
     finally:
         client.close()
+
+
+def test_start_review_session_from_pr_url_and_session_id(project, monkeypatch):
+    from freehand.control import Controller
+
+    sent = []
+    monkeypatch.setattr(Controller, "send", lambda self, text, images=(), mode="steer": sent.append((self.dir.name, text)) or "started")
+
+    # 1. From a GitHub PR URL
+    status, res = project.request("/api/review", {"target": "https://github.com/acme/demo/pull/42"})
+    assert status == 200, res
+    assert res["kind"] == "review" and res["title"] == "Review demo#42"
+    assert sent[-1][0] == res["id"] and "gh pr diff" in sent[-1][1]
+
+    # 2. From another session's ID (using a unique suffix)
+    project.request("/api/trust", {"cwd": str(project.hub.cwd), "trusted": True})
+    status, created = project.request("/api/sessions", {"cwd": str(project.hub.cwd)})
+    assert status == 200
+    target_id = created["id"]
+    project.request(f"/api/sessions/{target_id}/title", {"title": "WIP feature"})
+    status, res2 = project.request("/api/review", {"target": target_id[-6:]})
+    assert status == 200, res2
+    assert res2["kind"] == "review" and "WIP feature" in res2["title"]
+    assert sent[-1][0] == res2["id"] and target_id in sent[-1][1] and "git diff" in sent[-1][1]
+
+    # 3. Unknown target returns 400
+    assert project.request("/api/review", {"target": "not-a-real-session-or-pr"})[0] == 400

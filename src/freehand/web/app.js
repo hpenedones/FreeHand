@@ -2528,6 +2528,8 @@ function commandPalette() {
         ["Actions", [
           ...(matches("Filter sessions") ? [{ label: "Filter sessions", detail: "Search in the sidebar",
             run: filterSessions }] : []),
+          ...(matches("Review a PR or session") ? [{ label: "Review a PR or session",
+            detail: "GitHub PR URL or session ID", run: () => startReviewSession() }] : []),
           ...(view.groupBy !== "recent" && matches("Group sessions by recently changed") ? [{
             label: "Group sessions by recently changed", detail: "Today, Yesterday, and earlier",
             run: () => setGroupBy("recent"),
@@ -2728,6 +2730,8 @@ function setState(state) {
     $("title").textContent = state?.title || (document.documentElement.lang === "zh-CN" ? "新建会话" : "New conversation");
   }
   $("title").classList.toggle("archived", Boolean(state && state.archived));
+  const kb = $("kind-badge");
+  if (kb) kb.hidden = state?.kind !== "review";
   drawTitle();
   drawStopping();
   // how long the turn has run, from when it started (the server knows; a page opened mid-turn does not)
@@ -3127,6 +3131,7 @@ function sessionRow(s, meta, tree = null) {
     popMenu(more, sessionMenu(s.id, s.title, menuFlags, more));
   });
   const name = el("span", "name", s.title || "(no title)");
+  if (s.kind === "review") name.prepend(el("span", "kind-badge review", "Review"));
   if (s.pinned) {
     const pin = icon("pin");
     pin.setAttribute("aria-label", "pinned");
@@ -6502,7 +6507,9 @@ $("new").title = `New conversation (${MOD}N)`;
   if (!nav) return;
   const hint = el("span", "nav-hint");
   nav.append(hint);
-  const labels = { new: "New conversation", quick: "Search", inbox: "Activity" };
+  $("review-pr")?.prepend(icon("prOpen"));
+  $("review-pr")?.addEventListener("click", () => startReviewSession());
+  const labels = { new: "New conversation", quick: "Search", inbox: "Activity", "review-pr": "Review PR" };
   for (const id of Object.keys(labels)) {
     const btn = $(id);
     if (!btn) continue;
@@ -6821,6 +6828,19 @@ const openFolder = guard(async (folder, parent = null) => {
   clearSession(true);                                 // again: the welcome names the folder, its draft back
   if (typed !== null) setInput(typed);
 });
+const startReviewSession = guard(async () => {
+  const target = await askText(
+    "Review a PR or session",
+    "Paste a GitHub PR URL (https://github.com/org/repo/pull/123) or another session's ID to review its changes.",
+    "",
+    { action: "Start review" },
+  );
+  if (!target) return;
+  const res = await api("/api/review", { target });
+  await openSession(res.id);
+  await loadOverview();
+});
+
 const newConversation = () => {
   $("app").classList.remove("nav");
   drawSideButtons();

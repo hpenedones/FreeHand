@@ -378,6 +378,7 @@ class Hub:
                 "project": Path(folder).name if folder else "No project", "project_path": folder,
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "worktree": bool(s.get("worktree")),
+                "kind": str(s.get("kind") or ""),
                 "model": str(cfg.get("model") or ""),
                 "connection": str(cfg.get("connection_id") or ""),
                 "service": ui.service_text(cfg, str(meta.get("auth") or "")),
@@ -433,6 +434,83 @@ class Hub:
                 seen.add(cur)
                 cur = session.info(root / cur).get("parent_id") or None
         return parent_id
+
+    def start_review(self, target: str) -> dict[str, Any]:
+        """Start a pre-configured code-review session for a GitHub PR URL or another session's ID."""
+        from freehand import gitflow
+        raw = target.strip().lstrip("#")
+        if not raw:
+            raise ApiError(400, "Paste a GitHub PR URL or another session's ID.")
+        pr_match = re.search(r"https?://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)", raw)
+        if pr_match:
+            owner, repo, num = pr_match.group(1), pr_match.group(2), pr_match.group(3)
+            url = f"https://github.com/{owner}/{repo}/pull/{num}"
+            cwd: Path | None = None
+            for p in self.projects(None, limit=10**6):
+                if p.get("missing"):
+                    continue
+                cand = Path(p["path"])
+                if not session.trust(cand):
+                    continue
+                if cand.name.lower() == repo.lower():
+                    cwd = cand
+                    break
+                remote_url = gitflow._try(cand, "remote", "get-url", "origin")
+                web = gitflow.web_url(remote_url) if remote_url else None
+                if web and web.lower().endswith(f"/{owner.lower()}/{repo.lower()}"):
+                    cwd = cand
+                    break
+            c = self.create(cwd, worktree=False, kind="review")
+            title = f"Review {repo}#{num}"
+            session.set_title(c.dir, title)
+            prompt = (
+                f"Review GitHub PR {url} ({owner}/{repo}#{num}).\n\n"
+                f"Inspect the PR description, full diff (`gh pr view {url}` and `gh pr diff {url}`), "
+                "and surrounding code for context.\n"
+                "Provide a concise, high-signal code review covering:\n"
+                "1. Correctness bugs, edge cases, or regressions\n"
+                "2. Design, architecture, or maintainability issues\n"
+                "3. Missing tests or verification gaps\n"
+                "4. Any security, performance, or operational risks\n\n"
+                "Do not modify files, commit, or post comments on GitHub unless asked."
+            )
+            c.send(prompt, mode="queue")
+            return {"id": c.dir.name, "title": title, "kind": "review"}
+
+        # Otherwise treat *raw* as a Freehand session ID (exact or unique substring match).
+        root = session.sessions_dir()
+        dirs = [d for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()] if root.is_dir() else []
+        hits = [d for d in dirs if d.name == raw] or [d for d in dirs if raw in d.name]
+        if not hits:
+            raise ApiError(400, f"No GitHub PR URL or session matches {raw!r}.")
+        if len(hits) > 1:
+            raise ApiError(400, f"More than one session matches {raw!r}; paste more of the session ID.")
+        target_dir = hits[0]
+        target_info = session.info(target_dir)
+        target_title = target_info.get("title") or target_dir.name
+        target_cwd_str = target_info.get("cwd") or target_info.get("project") or ""
+        target_cwd = Path(target_cwd_str) if target_cwd_str and Path(target_cwd_str).is_dir() else None
+        if target_cwd is not None and session.trust(target_cwd) is None:
+            session.set_trust(target_cwd, True)
+        branch = (target_info.get("worktree") or {}).get("branch") or ""
+        c = self.create(target_cwd, worktree=False, kind="review")
+        title = f"Review: {target_title}"[:80]
+        session.set_title(c.dir, title)
+        where = f"Working directory: `{target_cwd}`" + (f" (branch `{branch}`)" if branch else "") + "."
+        prompt = (
+            f"Review the changes from Freehand session `{target_dir.name}` ({target_title!r}).\n\n"
+            f"{where}\n"
+            "Inspect both committed changes on the branch against the base branch (`git log`, `git diff main...HEAD`) "
+            "and any uncommitted local changes (`git status`, `git diff`).\n"
+            "Provide a concise, high-signal code review covering:\n"
+            "1. Correctness bugs, edge cases, or regressions\n"
+            "2. Design, architecture, or maintainability issues\n"
+            "3. Missing tests or verification gaps\n"
+            "4. Any security, performance, or operational risks\n\n"
+            "Do not modify files, commit, or push unless asked."
+        )
+        c.send(prompt, mode="queue")
+        return {"id": c.dir.name, "title": title, "kind": "review"}
 
     def cleanup_worktree(self, sid: str, *, force: bool = False) -> dict[str, Any]:
         from freehand import gitflow
@@ -836,7 +914,8 @@ class Hub:
             found.append((str(name), path.read_bytes()))
         return found
 
-    def create(self, cwd: Path | None, worktree: Any = None, parent_id: str | None = None) -> Controller:
+    def create(self, cwd: Path | None, worktree: Any = None, parent_id: str | None = None,
+               kind: str | None = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust"). With the worktree_default setting, a session in a Git project gets a worktree of its own
@@ -857,9 +936,9 @@ class Hub:
             base = str(worktree.get("base") or "")
             target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
             d = session.create(target, interactive=True, worktree={"project": cwd, "branch": worktree["branch"],
-                                                                   "base": base}, web=True, parent_id=parent)
+                                                                   "base": base}, web=True, parent_id=parent, kind=kind)
         else:
-            d = session.create(cwd, interactive=True, web=True, parent_id=parent)
+            d = session.create(cwd, interactive=True, web=True, parent_id=parent, kind=kind)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
@@ -1250,6 +1329,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree"),
                                      parent_id=data.get("parent_id")).dir.name}
+        if parts == ["api", "review"]:
+            return hub.start_review(str(data.get("target") or ""))
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "settings"]:

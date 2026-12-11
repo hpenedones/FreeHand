@@ -570,7 +570,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
-           parent_id: str | None = None) -> Path:
+           parent_id: str | None = None, kind: str | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
@@ -598,6 +598,8 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
                                                                  for k in ("branch", "base")})
     if parent_id:
         info["parent_id"] = parent_id
+    if kind:
+        info["kind"] = kind
     (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     return d
 

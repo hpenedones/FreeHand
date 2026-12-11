@@ -597,3 +597,32 @@ def test_diff_review_queue_batches_multiple_comments_into_prompt(chrome_page, cl
     assert "1. `demo.py:1`" in val and "Use a constant" in val
     assert "2. `demo.py:2`" in val and "Add a docstring" in val
     assert not page.exceptions
+
+
+def test_review_pr_button_starts_review_session_with_visible_badge(chrome_page, client, monkeypatch):
+    from freehand.control import Controller
+    from test_no_project import record
+
+    monkeypatch.setattr(Controller, "send", lambda self, text, images=(), mode="steer": "started")
+    sid = create(client, True)
+    record(client.hub.controller(sid).dir, "Normal session", 1)
+    page = chrome_page
+    start(page, client, sid)
+    page.wait_for("Boolean($('review-pr'))")
+    # Click Review PR button, enter a PR URL, and submit
+    page.eval("$('review-pr').click()")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('input'))")
+    page.eval("""(() => {
+        const inp = dialog.querySelector('input');
+        inp.value = 'https://github.com/acme/matopt/pull/99';
+        dialog.querySelector('form').requestSubmit();
+    })()""")
+    page.wait_for("view.state?.kind === 'review'")
+    assert page.eval("!$('kind-badge').hidden && $('kind-badge').textContent === 'Review'")
+    # Sidebar row for the new review session shows the Review badge
+    new_id = page.eval("view.session")
+    record(client.hub.controller(new_id).dir, "Review matopt#99", 1)
+    page.eval("void loadOverview()")
+    page.wait_for(f"""Boolean(document.querySelector('[data-menu="session:{new_id}"]')"""
+                  f"""?.closest('.row')?.querySelector('.kind-badge.review'))""")
+    assert not page.exceptions

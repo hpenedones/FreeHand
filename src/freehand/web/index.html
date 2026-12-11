@@ -34,6 +34,8 @@
       <button id="quick" class="nav-action" type="button" title="Quick switcher" aria-label="Quick switcher"></button>
       <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
               aria-label="Activity"><span>Activity</span></button>
+      <button id="review-pr" class="nav-action" type="button" title="Review a PR or session"
+              aria-label="Review PR"><span>Review</span></button>
     </nav>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
@@ -98,7 +100,7 @@
       <button id="menu" class="icon" type="button" aria-label="Sessions"></button>
       <div class="head-context">
         <span id="crumb"></span>
-        <h1 id="title" title="Rename (Enter or F2)" tabindex="0">New conversation</h1>
+        <span id="kind-badge" class="kind-badge review" hidden>Review</span><h1 id="title" title="Rename (Enter or F2)" tabindex="0">New conversation</h1>
       </div>
       <div class="head-tools">
         <button id="more" class="icon" type="button" title="Session menu" aria-label="Session menu"

@@ -275,6 +275,7 @@
     "Group sessions by agent": "按智能体分组会话", "Model and connection": "模型与连接",
     "Pull requests": "拉取请求", "Open": "开放", "Draft": "草稿", "Merged": "已合并", "Closed": "已关闭",
     "Quote in prompt": "引用到输入框",
+    "Review": "评审", "Review PR": "评审 PR", "Review a PR or session": "评审 PR 或会话", "Start review": "开始评审",
     "Today": "今天", "Yesterday": "昨天", "Previous 7 days": "过去 7 天",
     "Previous 30 days": "过去 30 天", "Older": "更早",
     "Group sessions by project": "按项目分组会话", "Group sessions by recently changed": "按最近更新分组会话",
