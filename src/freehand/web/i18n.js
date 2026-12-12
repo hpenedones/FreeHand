@@ -274,7 +274,7 @@
     "By agent": "按智能体", "✓ By agent": "✓ 按智能体", "Unknown agent": "未知模型",
     "Group sessions by agent": "按智能体分组会话", "Model and connection": "模型与连接",
     "Pull requests": "拉取请求", "Open": "开放", "Draft": "草稿", "Merged": "已合并", "Closed": "已关闭",
-    "Quote in prompt": "引用到输入框",
+    "Quote in prompt": "引用到输入框", "Explain this": "解释这段内容", "Do it": "执行",
     "Review": "评审", "Review PR": "评审 PR", "Review a PR or session": "评审 PR 或会话", "Start review": "开始评审",
     "Today": "今天", "Yesterday": "昨天", "Previous 7 days": "过去 7 天",
     "Previous 30 days": "过去 30 天", "Older": "更早",

@@ -397,8 +397,7 @@ def test_right_click_quote_in_prompt_and_clean_response_selection(daily):
     daily.eval(f"show({{type:'assistant', text:{json.dumps(sample)}, n:0}});")
     daily.wait_for("Boolean(log.querySelector('.say .code-bar'))")
     assert daily.eval("getComputedStyle(log.querySelector('.say .code-bar')).userSelect") == "none"
-    # Select "First line" inside .say and right-click it
-    daily.eval("""(() => {
+    open_menu = """(() => {
         const p = log.querySelector('.say p');
         const range = document.createRange();
         range.selectNodeContents(p);
@@ -409,13 +408,45 @@ def test_right_click_quote_in_prompt_and_clean_response_selection(daily):
         p.dispatchEvent(new MouseEvent('contextmenu', {
             bubbles: true, cancelable: true, clientX: box.left + 10, clientY: box.top + 5,
         }));
-    })()""")
+    })()"""
+    height_before = daily.eval("input.getBoundingClientRect().height")
+    daily.eval(open_menu)
     daily.wait_for("Boolean(document.querySelector('.pop.quote-menu'))")
     items = daily.eval("[...document.querySelectorAll('.pop.quote-menu button')].map(b => b.textContent)")
-    assert items == ["Quote in prompt", "Copy"]
+    assert items == ["Quote in prompt", "Explain this", "Do it", "Copy"]
     daily.eval("document.querySelector('.pop.quote-menu button').click()")
-    assert daily.eval("input.value") == "Unsent daily draft\n\n> First line\n\n"
+    expected = "Unsent daily draft\n\n> First line\n\n"
+    assert daily.eval("input.value") == expected
     assert daily.eval("document.activeElement === input")
+    assert daily.eval("[input.selectionStart, input.selectionEnd]") == [len(expected), len(expected)]
+    assert daily.eval("input.getBoundingClientRect().height") > height_before
+
+    # Direct commands send immediately without clobbering the draft in input
+    daily.eval("""(() => {
+        window.__directSent = [];
+        window.__origApi = api;
+        api = async (url, body) => {
+            if (url.endsWith('/message')) {
+                window.__directSent.push(body);
+                return { result: 'started' };
+            }
+            return window.__origApi(url, body);
+        };
+    })()""")
+    try:
+        for label in ("Explain this", "Do it"):
+            daily.eval(open_menu)
+            daily.wait_for("Boolean(document.querySelector('.pop.quote-menu'))")
+            daily.eval(
+                f"[...document.querySelectorAll('.pop.quote-menu button')]"
+                f".find(b => b.textContent === {json.dumps(label)}).click()"
+            )
+            daily.wait_for("!view.sending")
+        sent = daily.eval("window.__directSent")
+        assert [m["text"] for m in sent] == ["> First line\n\nExplain this", "> First line\n\nDo it"]
+        assert daily.eval("input.value") == expected
+    finally:
+        daily.eval("api = window.__origApi; delete window.__origApi; delete window.__directSent;")
 
 
 def test_large_history_is_windowed_and_expands_on_click(daily):

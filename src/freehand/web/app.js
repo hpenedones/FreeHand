@@ -1371,15 +1371,38 @@ async function fileMenu(anchor, sid, path, extra = []) {
   } catch (err) { toast(err.message); }
 }
 
-function quoteInPrompt(text) {
+function formatQuote(text) {
   const clean = String(text || "").replace(/\r\n/g, "\n").trim();
-  if (!clean) return;
-  const quoted = clean.split("\n").map((line) => (line ? `> ${line}` : ">")).join("\n") + "\n\n";
+  if (!clean) return "";
+  return clean.split("\n").map((line) => (line ? `> ${line}` : ">")).join("\n");
+}
+
+function quoteInPrompt(text) {
+  const quoted = formatQuote(text);
+  if (!quoted) return;
   const cur = input.value;
   const sep = cur && !cur.endsWith("\n") ? "\n\n" : cur && !cur.endsWith("\n\n") ? "\n" : "";
-  setInput(cur + sep + quoted);
+  setInput(cur + sep + quoted + "\n\n");
+  grow();
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
+  input.scrollTop = input.scrollHeight;
+}
+
+async function sendQuotedPrompt(text, instruction) {
+  const quoted = formatQuote(text);
+  if (!quoted || view.sending) return;
+  const prompt = `${quoted}\n\n${instruction}`;
+  rememberSent(prompt);
+  notice("");
+  hidePopup();
+  if (!view.session && view.overview && view.overview.ready === false) {
+    notice(NEEDS_MODEL);
+    $("notice").firstChild.dataset.needsModel = "";
+    connect("chatgpt");
+    return;
+  }
+  await dispatchMessage({ text: prompt });
 }
 
 function selectionMenu(x, y, text) {
@@ -1390,6 +1413,9 @@ function selectionMenu(x, y, text) {
   };
   const pop = popMenu(anchor, [
     ["Quote in prompt", () => quoteInPrompt(text)],
+    ["Explain this", () => { void sendQuotedPrompt(text, "Explain this"); }],
+    ["Do it", () => { void sendQuotedPrompt(text, "Do it"); }],
+    "-",
     ["Copy", () => copy(text, "copied")],
   ], "quote-menu");
   if (pop) {
@@ -5280,8 +5306,6 @@ async function send(mode = "steer") {
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough.");
     return;
   }
-  view.sending = true;
-  view.sentAt = Date.now();
   const images = view.images, files = view.files;
   const giveBack = () => {
     input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); keepDraft();
@@ -5292,8 +5316,14 @@ async function send(mode = "steer") {
   keepDraft();
   drawThumbs();
   grow();
+  await dispatchMessage({ text, mode, images, files, onFail: giveBack });
+}
+
+async function dispatchMessage({ text, mode = "steer", images = [], files = [], onFail = () => {} }) {
+  view.sending = true;
+  view.sentAt = Date.now();
   try {
-    if (!(await ensureSession())) { giveBack(); return; }
+    if (!(await ensureSession())) { onFail(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
@@ -5318,7 +5348,7 @@ async function send(mode = "steer") {
     }
   } catch (err) {
     view.sentPics = null;
-    giveBack();
+    onFail();
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
