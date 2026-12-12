@@ -509,25 +509,51 @@ def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
     page = chrome_page
     start(page, client, sid)
     page.eval(f"""(() => {{
-        const s = view.overview.projects.flatMap(p => p.sessions).find(x => x.id === {sid!r})
-            || view.overview.no_project?.sessions?.find(x => x.id === {sid!r});
-        s.prs = [
+        const mockPrs = [
             {{number: 281, url: "https://github.com/acme/matopt/pull/281", repo: "matopt",
               title: "Base interface", state: "MERGED", current: false, superseded: true}},
             {{number: 289, url: "https://github.com/acme/matopt/pull/289", repo: "matopt",
               title: "Add Orbitol", state: "OPEN", current: true, superseded: false}},
         ];
+        const inject = (ov) => {{
+            const s = ov.projects.flatMap(p => p.sessions).find(x => x.id === {sid!r})
+                || ov.no_project?.sessions?.find(x => x.id === {sid!r});
+            if (s) s.prs = mockPrs;
+            return ov;
+        }};
+        window.__mergeSent = [];
+        window.__origApi = api;
+        api = async (url, body) => {{
+            if (url.endsWith('/message')) {{
+                window.__mergeSent.push({{ url, body }});
+                return {{ result: 'started' }};
+            }}
+            const res = await window.__origApi(url, body);
+            if (url.startsWith('/api/overview') && res?.projects) return inject(res);
+            return res;
+        }};
+        inject(view.overview);
         drawSessions();
     }})()""")
-    page.wait_for("Boolean(document.querySelector('#sessions .pr-strip'))")
-    classes = page.eval("[...document.querySelectorAll('#sessions .pr-strip .pr-ico')].map(n => n.className)")
-    assert classes == ["pr-ico merged dim", "pr-ico open"]
-    page.eval("document.querySelector('#sessions .pr-strip').click()")
-    page.wait_for("Boolean(document.querySelector('.pop.pr-pop'))")
-    nums = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-num')].map(n => n.textContent)")
-    assert nums == ["#289", "#281"]
-    badges = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-badge')].map(n => n.textContent)")
-    assert badges == ["Open", "Merged"]
+    try:
+        page.wait_for("Boolean(document.querySelector('#sessions .pr-strip'))")
+        classes = page.eval("[...document.querySelectorAll('#sessions .pr-strip .pr-ico')].map(n => n.className)")
+        assert classes == ["pr-ico merged dim", "pr-ico open"]
+        page.eval("document.querySelector('#sessions .pr-strip').click()")
+        page.wait_for("Boolean(document.querySelector('.pop.pr-pop'))")
+        nums = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-num')].map(n => n.textContent)")
+        assert nums == ["#289", "#281"]
+        badges = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-badge')].map(n => n.textContent)")
+        assert badges == ["Open", "Merged"]
+        merge_btns = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-merge')].map(b => b.textContent)")
+        assert merge_btns == ["Ask session to merge #289"]
+        page.eval("document.querySelector('.pop.pr-pop .pr-pop-merge').click()")
+        page.wait_for("window.__mergeSent.length === 1 && !view.sending")
+        sent = page.eval("window.__mergeSent")
+        assert sent[0]["url"].endswith(f"/api/sessions/{sid}/message")
+        assert sent[0]["body"]["text"] == "Please merge pull request #289 (https://github.com/acme/matopt/pull/289)."
+    finally:
+        page.eval("api = window.__origApi; delete window.__origApi; delete window.__mergeSent;")
     assert not page.exceptions
 
 

@@ -3197,6 +3197,23 @@ function prMeta(pr) {
   return { glyph: "prOpen", cls: "open", label: "Open" };
 }
 
+const askSessionToMergePr = guard(async (sid, pr) => {
+  if (!sid || !pr) return;
+  const ref = pr.url ? `#${pr.number} (${pr.url})` : `#${pr.number}`;
+  const prompt = `Please merge pull request ${ref}.`;
+  if (sid === view.session) {
+    if (view.sending) return;
+    rememberSent(prompt);
+    notice("");
+    hidePopup();
+    await dispatchMessage({ text: prompt });
+    return;
+  }
+  await api(`/api/sessions/${sid}/message`, { mode: "steer", text: prompt });
+  toast(`Asked session to merge #${pr.number}`);
+  await loadOverview();
+});
+
 function openPrPopover(anchor, prs, sessionRowData = null) {
   // Popover shows active / current PRs first, then earlier merged or closed ones.
   const ordered = [...prs].reverse();
@@ -3214,10 +3231,21 @@ function openPrPopover(anchor, prs, sessionRowData = null) {
     item.append(ico, num, title, badge);
     rows.push([item, () => window.open(pr.url, "_blank", "noopener,noreferrer"), "pr-pop-row"]);
   }
+  const actions = [];
+  if (sessionRowData?.id) {
+    for (const pr of ordered) {
+      const st = (pr.state || "OPEN").toUpperCase();
+      if (st === "OPEN" || st === "DRAFT") {
+        actions.push([`Ask session to merge #${pr.number}`, () => askSessionToMergePr(sessionRowData.id, pr),
+          "pr-pop-merge"]);
+      }
+    }
+  }
   if (sessionRowData?.worktree && !sessionRowData.busy && prs.some((p) => p.state === "MERGED")) {
-    rows.push("-", ["Clean up worktree & branch…", () => cleanupWorktree(sessionRowData.id, sessionRowData.branch),
+    actions.push(["Clean up worktree & branch…", () => cleanupWorktree(sessionRowData.id, sessionRowData.branch),
       "danger"]);
   }
+  if (actions.length) rows.push("-", ...actions);
   popMenu(anchor, rows, "pr-pop");
 }
 
