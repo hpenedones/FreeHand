@@ -471,6 +471,13 @@ class Hub:
         if not raw:
             raise ApiError(400, "Paste a GitHub PR URL or another session's ID.")
         parent = self.validate_parent(parent_id)
+        parent_note = (
+            f"\n\nWhen your review is complete, automatically send the full review to the parent session "
+            f"`{parent}` without waiting for human confirmation by running:\n"
+            f"```\nREVIEW=$(cat <<'EOF'\n<your review>\nEOF\n)\n"
+            f"~/.freehand/skills/sessions/child.py send {parent} \"$REVIEW\"\n```\n"
+            "Then conclude your turn with the same review summary."
+        ) if parent else ""
         pr_match = re.search(r"https?://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)", raw)
         if pr_match:
             owner, repo, num = pr_match.group(1), pr_match.group(2), pr_match.group(3)
@@ -510,6 +517,7 @@ class Hub:
                 "3. Missing tests or verification gaps\n"
                 "4. Any security, performance, or operational risks\n\n"
                 "Do not modify files, commit, or post comments on GitHub unless asked."
+                + parent_note
             )
             c.send(prompt, mode="queue")
             created_cfg = json.loads((c.dir / "config.json").read_text(encoding="utf-8"))
@@ -548,6 +556,7 @@ class Hub:
             "3. Missing tests or verification gaps\n"
             "4. Any security, performance, or operational risks\n\n"
             "Do not modify files, commit, or push unless asked."
+            + parent_note
         )
         c.send(prompt, mode="queue")
         created_cfg = json.loads((c.dir / "config.json").read_text(encoding="utf-8"))

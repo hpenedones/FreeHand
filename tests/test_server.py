@@ -1497,7 +1497,7 @@ def test_start_review_session_from_pr_url_and_session_id(project, monkeypatch):
     status, res = project.request("/api/review", {"target": "https://github.com/acme/demo/pull/42"})
     assert status == 200, res
     assert res["kind"] == "review" and res["title"] == "Review demo#42"
-    assert sent[-1][0] == res["id"] and "gh pr diff" in sent[-1][1]
+    assert sent[-1][0] == res["id"] and "gh pr diff" in sent[-1][1] and "child.py send" not in sent[-1][1]
 
     # 2. From another session's ID (using a unique suffix)
     project.request("/api/trust", {"cwd": str(project.hub.cwd), "trusted": True})
@@ -1559,6 +1559,7 @@ def test_start_review_child_session_with_custom_model_and_connection(project, mo
     # Global active connection must remain untouched.
     assert fh_session.read_settings()["active_connection"] == "gemini-conn"
     assert sent[-1][0] == res["id"] and "pull/77" in sent[-1][1]
+    assert f"child.py send {parent_id}" in sent[-1][1]
 
 
 def test_sse_mid_stream_connect_replays_already_streamed_text_prefix(project):
