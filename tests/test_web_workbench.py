@@ -533,6 +533,7 @@ def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
             if (url.startsWith('/api/state') && res?.projects) return inject(res);
             return res;
         }};
+        loadOverview.req = (loadOverview.req || 0) + 1;
         inject(view.overview);
         drawSessions();
     }})()""")
@@ -612,6 +613,7 @@ def test_pr_popover_review_child_session_picks_different_model(chrome_page, clie
             if (url.startsWith("/api/state") && res?.projects) {{ window.__overviewLoads += 1; return inject(res); }}
             return res;
         }};
+        loadOverview.req = (loadOverview.req || 0) + 1;
         inject(view.overview);
         drawSessions();
     }})()""")
