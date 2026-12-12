@@ -1926,8 +1926,13 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .pr-ico.merged.dim { opacity: .48; }
 .pr-ico.closed { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
 #sessions .row .pr-strip:hover .pr-ico { filter: brightness(1.15); }
-.pop.pr-pop { min-width: 300px; max-width: 420px; }
-.pop.pr-pop .pr-pop-row { padding: 6px 8px; }
+.pop.pr-pop { min-width: 320px; max-width: 440px; }
+.pr-pop-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pop.pr-pop .pr-pop-row { flex: 1; width: auto; min-width: 0; padding: 6px 8px; }
+.pop.pr-pop .pr-pop-merge { flex: none; width: auto; padding: 3px 8px; font-size: 11px; font-weight: 500;
+  color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent); border-radius: 6px; white-space: nowrap; }
+.pop.pr-pop .pr-pop-merge:hover { background: color-mix(in srgb, var(--ok) 22%, transparent); }
 .pr-pop-item { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left; }
 .pr-pop-num { font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
 .pr-pop-num.open { color: var(--ok); }

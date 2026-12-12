@@ -508,6 +508,7 @@ def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
     record(client.hub.controller(sid).dir, "Orbitol integration", 1)
     page = chrome_page
     start(page, client, sid)
+    page.wait_for(f"Boolean(document.querySelector('[data-menu=\"session:{sid}\"]'))")
     page.eval(f"""(() => {{
         const mockPrs = [
             {{number: 281, url: "https://github.com/acme/matopt/pull/281", repo: "matopt",
@@ -545,8 +546,12 @@ def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
         assert nums == ["#289", "#281"]
         badges = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-badge')].map(n => n.textContent)")
         assert badges == ["Open", "Merged"]
-        merge_btns = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-merge')].map(b => b.textContent)")
-        assert merge_btns == ["Ask session to merge #289"]
+        merge_btns = page.eval(
+            "[...document.querySelectorAll('.pop.pr-pop .pr-pop-line')].map(l => ["
+            "l.querySelector('.pr-pop-num')?.textContent, "
+            "l.querySelector('.pr-pop-merge')?.textContent || null])"
+        )
+        assert merge_btns == [["#289", "Merge"], ["#281", None]]
         page.eval("document.querySelector('.pop.pr-pop .pr-pop-merge').click()")
         page.wait_for("window.__mergeSent.length === 1 && !view.sending")
         sent = page.eval("window.__mergeSent")

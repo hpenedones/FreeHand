@@ -505,6 +505,7 @@ function popMenu(anchor, rows, cls = "") {
   const pop = el("div", `pop ${cls}`.trim());
   for (const row of rows) {
     if (row === "-") { pop.append(el("hr")); continue; }
+    if (row instanceof Node) { pop.append(row); continue; }
     if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
     const [label, action, cls, opts] = row;
     const button = el("button", cls || "");
@@ -3220,6 +3221,9 @@ function openPrPopover(anchor, prs, sessionRowData = null) {
   const rows = ["Pull requests"];
   for (const pr of ordered) {
     const m = prMeta(pr);
+    const line = el("div", "pr-pop-line");
+    const openBtn = el("button", "pr-pop-row");
+    openBtn.type = "button";
     const item = el("span", "pr-pop-item");
     const ico = el("span", `pr-ico ${m.cls}`);
     ico.append(icon(m.glyph));
@@ -3229,23 +3233,24 @@ function openPrPopover(anchor, prs, sessionRowData = null) {
     if (tags.length) title.append(el("span", "pr-pop-repo", ` · ${tags.join(" · ")}`));
     const badge = el("span", `pr-pop-badge ${m.cls.split(" ")[0]}`, m.label);
     item.append(ico, num, title, badge);
-    rows.push([item, () => window.open(pr.url, "_blank", "noopener,noreferrer"), "pr-pop-row"]);
-  }
-  const actions = [];
-  if (sessionRowData?.id) {
-    for (const pr of ordered) {
-      const st = (pr.state || "OPEN").toUpperCase();
-      if (st === "OPEN" || st === "DRAFT") {
-        actions.push([`Ask session to merge #${pr.number}`, () => askSessionToMergePr(sessionRowData.id, pr),
-          "pr-pop-merge"]);
-      }
+    openBtn.append(item);
+    openBtn.addEventListener("click", () => { closeMenus(); window.open(pr.url, "_blank", "noopener,noreferrer"); });
+    line.append(openBtn);
+    const st = (pr.state || "OPEN").toUpperCase();
+    if (sessionRowData?.id && (st === "OPEN" || st === "DRAFT")) {
+      const mergeBtn = el("button", "pr-pop-merge", "Merge");
+      mergeBtn.type = "button";
+      mergeBtn.title = `Ask session to merge #${pr.number}`;
+      mergeBtn.setAttribute("aria-label", mergeBtn.title);
+      mergeBtn.addEventListener("click", () => { closeMenus(); askSessionToMergePr(sessionRowData.id, pr); });
+      line.append(mergeBtn);
     }
+    rows.push(line);
   }
   if (sessionRowData?.worktree && !sessionRowData.busy && prs.some((p) => p.state === "MERGED")) {
-    actions.push(["Clean up worktree & branch…", () => cleanupWorktree(sessionRowData.id, sessionRowData.branch),
+    rows.push("-", ["Clean up worktree & branch…", () => cleanupWorktree(sessionRowData.id, sessionRowData.branch),
       "danger"]);
   }
-  if (actions.length) rows.push("-", ...actions);
   popMenu(anchor, rows, "pr-pop");
 }
 
