@@ -17,6 +17,53 @@
 
 # Freehand
 
+> [!NOTE]
+> **Fork of [`microsoft/FreeHand`](https://github.com/microsoft/FreeHand)** — maintained at
+> [`hpenedones/FreeHand`](https://github.com/hpenedones/FreeHand).
+> The model-facing harness stays intentionally minimal and faithful to upstream, while the human-facing desktop and
+> web UI adds multi-session orchestration, git worktree automation, PR review workflows, and daily-driver UX polish.
+
+[What's new in this fork](#whats-new-in-this-fork) · [About Freehand](#about-freehand) · [Install](#install) ·
+[Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Usage](docs/usage.md) ·
+[Security](docs/security.md)
+
+## What's New in This Fork
+
+### Multi-Session & Workspace Orchestration
+
+| Feature | What it adds |
+|---|---|
+| **Mission / Workspace Board** | Overview board to monitor, compare, and steer multiple active sessions in parallel. |
+| **Nested child sessions & rollups** | Spawn child sessions from the API or sidebar with live status rollups on parent rows and a **Resume failed children** action. |
+| **Multi-select & drag-and-drop** | `⌘`/`⇧`-click sidebar sessions for bulk actions in a floating bar; drag a session onto another for quick actions, or onto a project header to move it between projects. |
+| **`@session` mentions** | Autocomplete and reference other sessions directly from the chat composer. |
+| **One-click Handoff** | Carry context into a fresh session via **More actions…**, `⌘K`, or `/handoff`. |
+| **Resume & Resume all** | Restart failed or interrupted sessions directly from sidebar rows or the session menu. |
+| **Flexible sidebar grouping** | Group by project, recently changed, or agent (model & connection), copy session IDs from the top-level menu, and jump to a project's GitHub repo (preferring tracked branch or fork remote) from the project header. |
+
+### Git, Worktrees & PR Workflows
+
+| Feature | What it adds |
+|---|---|
+| **Automatic worktree isolation & cleanup** | Optional setting to start new conversations in their own git worktree, automatic cleanup of clean worktrees/branches on archive or delete, and on-demand cleanup from the session menu or merged-PR popover. |
+| **PR status badges & Review mode** | Multi-PR status icon strip with detail popover on sidebar rows, one-click **Review PR / session** (`/api/review`) with a visible Review badge, and branch-vs-base diffs in the Changes panel. |
+| **Batched diff review comments** | Queue multiple inline comments across files in the Changes drawer and send them together in one prompt. |
+| **Accurate turn diff chips** | Falls back to branch diff for inline turn chips when a branch switch or rebase occurs mid-turn. |
+
+### Desktop & Web UX
+
+| Feature | What it adds |
+|---|---|
+| **Global macOS Quick Capture (`⌥⇧Space`)** | Floating capture bar accessible from any app, with optional interactive region screenshot capture. |
+| **Selection context actions** | Right-click selected text to **Quote in prompt** (auto-resizing the prompt box with the cursor on a new line), or immediately run **Explain this** or **Do it** without touching your current draft. |
+| **Inline Mermaid & SVG previews** | Offline lazy-loaded Mermaid diagram rendering (with Source/Preview toggle) and safe previews for inline SVG blocks, Markdown SVG images, and SVG files. |
+| **Streaming & navigation polish** | Windowed replay for large histories, mid-stream SSE reply prefix recovery, flicker-free streaming Markdown tables, compact 1-row sidebar nav with hover labels, and a **Startup animation** toggle (off by default). |
+| **Runtime & macOS dev ergonomics** | Head/tail reading for huge command outputs, bundled Vertex AI sign-in in the desktop CLI, and persistent self-signed macOS dev builds (`--timestamp=none`) so local rebuilds keep permissions. |
+
+---
+
+## About Freehand
+
 <!-- agentopt-series-line:start -->
 > 🧭 **Freehand is part of the AgentOpt series**, which covers each part of an agent system: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. See the [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
 <!-- agentopt-series-line:end -->
@@ -35,7 +82,7 @@ families, it scored highest and cost least in every setting we ran, and it was f
 **Use it with a frontier model.** Freehand leaves the decisions to the model, so it pays off when the model can make
 them well: with weaker models, traditional harnesses still do better ([Results](#results)).
 
-[Fork additions](#fork-additions) · [Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Usage](docs/usage.md) · [Gateways](docs/gateway.md) ·
+[Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Usage](docs/usage.md) · [Gateways](docs/gateway.md) ·
 [Benchmarks](docs/benchmarks.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md)
 
 > Alpha. **Freehand has no sandbox:** the model's commands run with your permissions and nothing asks first. Use a
@@ -45,45 +92,6 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 <p align="center">
   <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand versus first-party harnesses, OpenCode, Pi and DeepSeek Harness, averaged over five benchmarks with GPT-6-astra and Claude Opus 5.5: best mean score (63.2%), lowest mean cost per task ($3.41) and fastest mean normalized time per task (31.7 minutes).">
 </p>
-
-## Fork additions
-
-This fork (`hpenedones/FreeHand`) stays close to upstream `microsoft/FreeHand` and keeps the model-facing harness
-minimal, while adding human-facing UX improvements for multi-session, worktree, and PR workflows:
-
-### Multi-session & workspace orchestration
-- **Nested child sessions & live rollup** — spawn child sessions in the API and web sidebar, with live status rollups
-  on parent rows and a **Resume failed children** menu action.
-- **Mission / Workspace Board** — overview board for monitoring and steering multiple sessions in parallel.
-- **Sidebar multi-select & drag-and-drop** — `⌘`/`⇧`-click sessions for bulk actions in a floating bar; drag a session
-  onto another for quick actions, or onto a project header to move it between projects.
-- **`@session` mentions** — autocomplete other sessions directly in the chat composer.
-- **One-click Handoff** — carry context into a fresh session from **More actions…**, `⌘K`, or `/handoff`.
-- **Resume & Resume all** — restart failed or interrupted sessions directly from sidebar rows or the session menu.
-- **Flexible sidebar grouping** — group sessions by project, recently changed, or agent (model and connection), copy
-  session IDs from the top-level menu, and move sessions between projects.
-
-### Git, worktrees & PR workflows
-- **Automatic worktree isolation & cleanup** — optional setting to start new conversations in their own git worktree,
-  automatic cleanup of clean worktrees and branches on archive or delete, and on-demand cleanup from the session menu
-  and merged-PR popover.
-- **PR status badges & Review mode** — multi-PR status icon strip with detail popover on sidebar rows, one-click
-  **Review PR / session** (`/api/review`) with a visible Review badge, and branch changes against the base branch in
-  the Changes panel.
-- **Batched diff review comments** — queue multiple inline review comments in the Changes drawer and send them in one
-  prompt.
-- **Accurate turn diff chips** — use branch diff for inline turn chips when a branch switch or rebase happens mid-turn.
-
-### Desktop & web UX
-- **Global macOS Quick Capture (`⌥⇧Space`)** — floating capture bar accessible from any app, with optional interactive
-  region screenshot capture.
-- **Inline Mermaid & SVG previews** — offline lazy-loaded Mermaid diagram rendering (with Source/Preview toggle) and
-  safe previews for inline SVG code blocks, Markdown SVG images, and SVG files.
-- **Faster streaming & navigation** — windowed replay for large session histories, mid-stream SSE reply prefix
-  recovery, flicker-free streaming Markdown tables, right-click **Quote in prompt**, compact 1-row sidebar nav with
-  hover labels, and a **Startup animation** toggle (off by default).
-- **Runtime & desktop polish** — head/tail reading for huge command outputs and bundled Vertex AI sign-in support in
-  the desktop CLI.
 
 ## News
 
