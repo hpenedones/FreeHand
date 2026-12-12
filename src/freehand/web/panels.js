@@ -281,10 +281,36 @@
   // ---- the branch, under the message --------------------------------------------------------------------------------
   const branchChip = button("chip branch", "");
   branchChip.setAttribute("aria-haspopup", "dialog");
-  $("attach").after(branchChip);
+  const openPrChip = button("chip open-pr", tr("Ask the session to open a pull request", "让会话打开拉取请求"),
+    icon("prOpen"), el("span", "", tr("Open PR", "打开 PR")));
+  openPrChip.hidden = true;
+  $("attach").after(branchChip, openPrChip);
   // With the worktree_default setting, a new conversation gets a worktree unless Local was chosen (nextWorktree false)
   const autoWorktree = () => !view.session && view.nextWorktree == null && Boolean(view.overview?.worktree_default);
+  function drawOpenPr() {
+    const s = summary;
+    const prState = String(s?.pr?.state || "").toUpperCase();
+    const hasOpenPr = prState === "OPEN" || prState === "DRAFT";
+    const hasLocalChanges = Boolean(s?.changes > 0 || view.changes?.files?.length > 0);
+    const hasBranchCommits = Boolean(s?.branch && s.branch !== s.default && s.ahead > 0);
+    openPrChip.hidden = !view.session || !s?.repo || hasOpenPr || !(hasLocalChanges || hasBranchCommits);
+    openPrChip.disabled = Boolean(view.sending);
+  }
+  openPrChip.addEventListener("click", guard(async () => {
+    if (!view.session || view.sending) return;
+    const hasUncommitted = Boolean(summary?.changes > 0 || view.changes?.files?.length > 0);
+    const prompt = hasUncommitted
+      ? "Please commit the local changes, push the branch, and open a pull request."
+      : "Please push the branch and open a pull request.";
+    rememberSent(prompt);
+    notice("");
+    hidePopup();
+    await dispatchMessage({ text: prompt });
+  }));
+  addEventListener("freehand-changes", drawOpenPr);
+
   function drawBranch() {
+    drawOpenPr();
     const s = summary;
     const next = view.session ? null : view.nextWorktree;
     branchChip.hidden = !s?.repo || (!view.session && !view.cwd);

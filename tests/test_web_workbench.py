@@ -669,6 +669,58 @@ def test_pr_popover_review_child_session_picks_different_model(chrome_page, clie
     assert not page.exceptions
 
 
+def test_open_pr_chip_visibility_and_message_send(chrome_page, client):
+    from test_no_project import record
+
+    sid = create(client, True)
+    record(client.hub.controller(sid).dir, "Feature work", 1)
+    page = chrome_page
+    start(page, client, sid)
+    page.wait_for("Boolean(document.querySelector('#composer .bar .chip.open-pr'))")
+    page.eval("""(() => {
+        window.__openPrSummary = {
+            repo: true, branch: "feat/demo", default: "main", changes: 0, ahead: 0, pr: null,
+        };
+        window.__openPrSent = [];
+        window.__origApi = api;
+        api = async (url, body) => {
+            if (url.startsWith("/api/workbench/git-summary?")) return window.__openPrSummary;
+            if (url.endsWith("/message")) {
+                window.__openPrSent.push({ url, body });
+                return { result: "started" };
+            }
+            return window.__origApi(url, body);
+        };
+    })()""")
+    try:
+        # Clean repo: hidden
+        page.eval("window.freehandPanels.refresh()")
+        page.wait_for("document.querySelector('#composer .bar .chip.open-pr').hidden === true")
+
+        # Local changes present: visible and sends commit+push+PR prompt
+        page.eval("window.__openPrSummary = { ...window.__openPrSummary, changes: 2 }; window.freehandPanels.refresh()")
+        page.wait_for("document.querySelector('#composer .bar .chip.open-pr').hidden === false")
+        assert page.eval("document.querySelector('#composer .bar .chip.open-pr').textContent") == "Open PR"
+        page.eval("document.querySelector('#composer .bar .chip.open-pr').click()")
+        page.wait_for("window.__openPrSent.length === 1 && !view.sending")
+        sent = page.eval("window.__openPrSent[0]")
+        assert sent["url"].endswith(f"/api/sessions/{sid}/message")
+        assert sent["body"]["text"] == "Please commit the local changes, push the branch, and open a pull request."
+
+        # Already has an open PR on this branch: hidden
+        page.eval("""(() => {
+            window.__openPrSummary = {
+                ...window.__openPrSummary,
+                pr: { number: 42, state: "OPEN", url: "https://github.com/acme/demo/pull/42" },
+            };
+            window.freehandPanels.refresh();
+        })()""")
+        page.wait_for("document.querySelector('#composer .bar .chip.open-pr').hidden === true")
+    finally:
+        page.eval("api = window.__origApi; delete window.__origApi; delete window.__openPrSummary; delete window.__openPrSent;")
+    assert not page.exceptions
+
+
 def test_parent_row_shows_child_status_rollup_and_resumes_failed_children(chrome_page, client):
     from test_no_project import record
 

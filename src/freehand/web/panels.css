@@ -16,6 +16,11 @@
 #composer .bar .chip.branch.worktree { color: var(--violet);
   border-color: color-mix(in srgb, var(--violet) 40%, transparent); }
 #composer .bar .chip.branch .i { width: 13px; height: 13px; flex: none; }
+#composer .bar .chip.open-pr { display: inline-flex; align-items: center; gap: 5px; flex: none;
+  color: var(--ok); border-color: color-mix(in srgb, var(--ok) 36%, transparent); }
+#composer .bar .chip.open-pr:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ok) 12%, transparent); }
+#composer .bar .chip.open-pr .i { width: 13px; height: 13px; flex: none; }
 
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
 .drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
