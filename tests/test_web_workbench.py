@@ -530,7 +530,7 @@ def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
                 return {{ result: 'started' }};
             }}
             const res = await window.__origApi(url, body);
-            if (url.startsWith('/api/overview') && res?.projects) return inject(res);
+            if (url.startsWith('/api/state') && res?.projects) return inject(res);
             return res;
         }};
         inject(view.overview);
@@ -546,12 +546,13 @@ def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
         assert nums == ["#289", "#281"]
         badges = page.eval("[...document.querySelectorAll('.pop.pr-pop .pr-pop-badge')].map(n => n.textContent)")
         assert badges == ["Open", "Merged"]
-        merge_btns = page.eval(
+        action_btns = page.eval(
             "[...document.querySelectorAll('.pop.pr-pop .pr-pop-line')].map(l => ["
             "l.querySelector('.pr-pop-num')?.textContent, "
+            "l.querySelector('.pr-pop-review')?.textContent || null, "
             "l.querySelector('.pr-pop-merge')?.textContent || null])"
         )
-        assert merge_btns == [["#289", "Merge"], ["#281", None]]
+        assert action_btns == [["#289", "Review", "Merge"], ["#281", None, None]]
         page.eval("document.querySelector('.pop.pr-pop .pr-pop-merge').click()")
         page.wait_for("window.__mergeSent.length === 1 && !view.sending")
         sent = page.eval("window.__mergeSent")
@@ -559,6 +560,112 @@ def test_sidebar_pr_icon_strip_and_popover(chrome_page, client):
         assert sent[0]["body"]["text"] == "Please merge pull request #289 (https://github.com/acme/matopt/pull/289)."
     finally:
         page.eval("api = window.__origApi; delete window.__origApi; delete window.__mergeSent;")
+    assert not page.exceptions
+
+
+def test_pr_popover_review_child_session_picks_different_model(chrome_page, client):
+    from test_no_project import record
+
+    sid = create(client, True)
+    record(client.hub.controller(sid).dir, "Orbitol integration", 1)
+    page = chrome_page
+    start(page, client, sid)
+    page.wait_for(f"Boolean(document.querySelector('[data-menu=\"session:{sid}\"]'))")
+    page.eval(f"""(() => {{
+        const mockPrs = [
+            {{number: 289, url: "https://github.com/acme/matopt/pull/289", repo: "matopt",
+              title: "Add Orbitol", state: "OPEN", current: true, superseded: false}},
+        ];
+        window.__parentModel = "gemini-2.5-pro";
+        window.__reviewSent = [];
+        window.__overviewLoads = 0;
+        const inject = (ov) => {{
+            const s = ov.projects.flatMap(p => p.sessions).find(x => x.id === {sid!r})
+                || ov.no_project?.sessions?.find(x => x.id === {sid!r});
+            if (s) {{
+                s.prs = mockPrs;
+                s.model = window.__parentModel;
+                s.connection = "gemini-conn";
+            }}
+            return ov;
+        }};
+        window.__origApi = api;
+        api = async (url, body) => {{
+            if (url === "/api/workbench/connections") {{
+                return {{
+                    active: "gemini-conn",
+                    items: [
+                        {{ id: "gemini-conn", name: "Gemini", config: {{ provider: "openai-chat", model: "gemini-2.5-pro" }},
+                           default_model: "gemini-2.5-pro", credential: {{ ready: true }}, models: ["gemini-2.5-pro"] }},
+                        {{ id: "claude-conn", name: "Anthropic", config: {{ provider: "anthropic", model: "claude-opus-4-6" }},
+                           default_model: "claude-opus-4-6", credential: {{ ready: true }}, models: ["claude-opus-4-6"] }},
+                        {{ id: "openai-conn", name: "OpenAI", config: {{ provider: "openai-responses", model: "gpt-5.4" }},
+                           default_model: "gpt-5.4", credential: {{ ready: true }}, models: ["gpt-5.4"] }},
+                    ],
+                }};
+            }}
+            if (url === "/api/review") {{
+                window.__reviewSent.push(body);
+                return {{ id: {sid!r}, title: "Review matopt#289", kind: "review" }};
+            }}
+            const res = await window.__origApi(url, body);
+            if (url.startsWith("/api/state") && res?.projects) {{ window.__overviewLoads += 1; return inject(res); }}
+            return res;
+        }};
+        inject(view.overview);
+        drawSessions();
+    }})()""")
+    try:
+        # 1. Parent session used Gemini -> default selected review model is Claude (different family).
+        page.wait_for("Boolean(document.querySelector('#sessions .pr-strip'))")
+        page.eval("document.querySelector('#sessions .pr-strip').click()")
+        page.wait_for("Boolean(document.querySelector('.pop.pr-pop .pr-pop-review'))")
+        page.eval("document.querySelector('.pop.pr-pop .pr-pop-review').click()")
+        page.wait_for("Boolean(document.querySelector('dialog.review-pr-dialog[open]'))")
+
+        selected = page.eval("document.querySelector('dialog.review-pr-dialog .review-model-opt.selected')?.dataset.model")
+        assert selected == "claude-opus-4-6"
+        ordered = page.eval("[...document.querySelectorAll('dialog.review-pr-dialog .review-model-opt')].map(b => b.dataset.model)")
+        assert ordered == ["claude-opus-4-6", "gpt-5.4", "gemini-2.5-pro"]
+
+        page.eval("document.querySelector('dialog.review-pr-dialog button.ink').click()")
+        page.wait_for("window.__reviewSent.length === 1 && window.__overviewLoads >= 1")
+        req = page.eval("window.__reviewSent[0]")
+        assert req == {
+            "target": "https://github.com/acme/matopt/pull/289",
+            "parent_id": sid,
+            "model": "claude-opus-4-6",
+            "connection_id": "claude-conn",
+        }
+
+        # 2. Parent session used Claude -> default selected review model is Gemini, and user can pick GPT.
+        page.eval("""(() => {
+            window.__parentModel = "claude-opus-4-6";
+            const s = view.overview.projects.flatMap(p => p.sessions).find(x => x.prs?.length)
+                || view.overview.no_project?.sessions?.find(x => x.prs?.length);
+            if (s) s.model = "claude-opus-4-6";
+            drawSessions();
+        })()""")
+        page.eval("document.querySelector('#sessions .pr-strip').click()")
+        page.wait_for("Boolean(document.querySelector('.pop.pr-pop .pr-pop-review'))")
+        page.eval("document.querySelector('.pop.pr-pop .pr-pop-review').click()")
+        page.wait_for("Boolean(document.querySelector('dialog.review-pr-dialog[open]'))")
+
+        selected2 = page.eval("document.querySelector('dialog.review-pr-dialog .review-model-opt.selected')?.dataset.model")
+        assert selected2 == "gemini-2.5-pro"
+        # Pick GPT explicitly and start review.
+        page.eval("document.querySelector('dialog.review-pr-dialog .review-model-opt[data-model=\"gpt-5.4\"]').click()")
+        page.eval("document.querySelector('dialog.review-pr-dialog button.ink').click()")
+        page.wait_for("window.__reviewSent.length === 2")
+        req2 = page.eval("window.__reviewSent[1]")
+        assert req2 == {
+            "target": "https://github.com/acme/matopt/pull/289",
+            "parent_id": sid,
+            "model": "gpt-5.4",
+            "connection_id": "openai-conn",
+        }
+    finally:
+        page.eval("api = window.__origApi; delete window.__origApi; delete window.__reviewSent; delete window.__parentModel; delete window.__overviewLoads;")
     assert not page.exceptions
 
 

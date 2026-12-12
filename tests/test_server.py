@@ -1514,6 +1514,53 @@ def test_start_review_session_from_pr_url_and_session_id(project, monkeypatch):
     assert project.request("/api/review", {"target": "not-a-real-session-or-pr"})[0] == 400
 
 
+def test_start_review_child_session_with_custom_model_and_connection(project, monkeypatch):
+    from freehand import session as fh_session
+    from freehand.control import Controller
+
+    sent = []
+    monkeypatch.setattr(Controller, "send", lambda self, text, images=(), mode="steer": sent.append((self.dir.name, text)) or "started")
+    # Configure two saved connections: active Gemini and secondary Anthropic Claude.
+    fh_session.write_settings({
+        **fh_session.read_settings(),
+        "active_connection": "gemini-conn",
+        "provider": "openai-chat",
+        "model": "gemini-2.5-pro",
+        "connections": {
+            "gemini-conn": {"name": "Gemini", "config": {"provider": "openai-chat", "model": "gemini-2.5-pro"}},
+            "claude-conn": {"name": "Anthropic", "config": {"provider": "anthropic", "model": "claude-opus-4-6"}},
+        },
+    })
+    project.request("/api/trust", {"cwd": str(project.hub.cwd), "trusted": True})
+    status, parent = project.request("/api/sessions", {"cwd": str(project.hub.cwd)})
+    assert status == 200
+    parent_id = parent["id"]
+
+    status, res = project.request("/api/review", {
+        "target": "https://github.com/acme/demo/pull/77",
+        "parent_id": parent_id,
+        "connection_id": "claude-conn",
+        "model": "claude-sonnet-4-5",
+    })
+    assert status == 200, res
+    assert res["kind"] == "review"
+    assert res["parent_id"] == parent_id
+    assert res["model"] == "claude-sonnet-4-5"
+
+    child_dir = fh_session.sessions_dir() / res["id"]
+    info = fh_session.info(child_dir)
+    cfg = json.loads((child_dir / "config.json").read_text(encoding="utf-8"))
+    assert info["parent_id"] == parent_id
+    assert info["kind"] == "review"
+    assert info["project"] == str(project.hub.cwd)
+    assert cfg["connection_id"] == "claude-conn"
+    assert cfg["provider"] == "anthropic"
+    assert cfg["model"] == "claude-sonnet-4-5"
+    # Global active connection must remain untouched.
+    assert fh_session.read_settings()["active_connection"] == "gemini-conn"
+    assert sent[-1][0] == res["id"] and "pull/77" in sent[-1][1]
+
+
 def test_sse_mid_stream_connect_replays_already_streamed_text_prefix(project):
     import urllib.request
 

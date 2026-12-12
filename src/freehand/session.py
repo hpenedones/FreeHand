@@ -572,7 +572,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
-           parent_id: str | None = None, kind: str | None = None) -> Path:
+           parent_id: str | None = None, kind: str | None = None,
+           config: dict[str, Any] | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
@@ -584,7 +585,10 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
-    config = new_config(cwd, interactive=interactive, overrides=overrides)
+    if config is None:
+        config = new_config(cwd, interactive=interactive, overrides=overrides)
+    else:
+        config = {**config, "workdir": str(cwd)}
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is

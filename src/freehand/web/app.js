@@ -3198,6 +3198,200 @@ function prMeta(pr) {
   return { glyph: "prOpen", cls: "open", label: "Open" };
 }
 
+function modelFamily(name) {
+  const s = String(name || "").toLowerCase();
+  if (!s) return "";
+  if (s.includes("claude") || s.includes("anthropic")) return "claude";
+  if (s.includes("gemini") || s.includes("google")) return "gemini";
+  if (s.includes("gpt") || s.includes("openai") || s.includes("codex")
+      || /(?:^|[/:_-])o[134](?:$|[-_.])/.test(s)) return "openai";
+  if (s.includes("deepseek")) return "deepseek";
+  if (s.includes("qwen")) return "qwen";
+  if (s.includes("grok") || s.includes("x-ai")) return "grok";
+  if (s.includes("llama") || s.includes("meta")) return "llama";
+  if (s.includes("mistral")) return "mistral";
+  const parts = s.split("/");
+  if (parts.length > 1 && parts[0]) return parts[0];
+  return s.split(/[-_.:]/)[0] || "";
+}
+
+function rankReviewOptions(rawOptions, parentModel) {
+  const parentFam = modelFamily(parentModel);
+  const seen = new Set();
+  const deduped = [];
+  for (const opt of rawOptions) {
+    if (!opt.model) continue;
+    const key = `${opt.connectionId || ""}::${opt.model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const fam = modelFamily(opt.model);
+    const diffFamily = Boolean(parentFam && fam && fam !== parentFam);
+    const diffModel = Boolean(parentModel && opt.model !== parentModel);
+    const tier = diffFamily
+      ? (opt.isDefault ? 0 : opt.isFavorite ? 1 : opt.isRecent ? 2 : 3)
+      : (diffModel ? (opt.isDefault ? 4 : 5) : 6);
+    deduped.push({ ...opt, family: fam, diffFamily, diffModel, tier });
+  }
+  deduped.sort((a, b) => a.tier - b.tier);
+  return deduped;
+}
+
+async function pickReviewModel(sessionRowData, pr) {
+  const parentModel = sessionRowData?.model || "";
+  const overview = await api("/api/workbench/connections").catch(() => null);
+  const activeId = overview?.active || view.overview?.connection || "current";
+  const allItems = Array.isArray(overview?.items) ? overview.items : [];
+  const ready = allItems.filter((c) => c.credential?.ready || c.config?.provider === "openai-chat"
+    || c.id === activeId);
+  const sources = ready.length ? ready : [{
+    id: activeId,
+    name: view.overview?.service || "Default",
+    config: { model: view.overview?.model || "" },
+    default_model: view.overview?.model || "",
+    models: Array.isArray(view.models) ? view.models : null,
+  }];
+  const multiConn = sources.length > 1;
+  const discovered = new Map();
+  const buildOptions = () => {
+    const raw = [];
+    for (const c of sources) {
+      const primary = c.config?.model || c.default_model || "";
+      const favs = new Set(modelList("favorites", c.id));
+      const recents = new Set(modelList("recent", c.id));
+      const listed = discovered.get(c.id) || c.models
+        || (c.id === activeId && Array.isArray(view.models) ? view.models : []);
+      const names = [primary, ...favs, ...recents, ...listed].filter(Boolean);
+      for (const name of names) {
+        raw.push({
+          model: name,
+          connectionId: c.id,
+          connectionName: c.name || c.id,
+          isDefault: name === primary,
+          isFavorite: favs.has(name),
+          isRecent: recents.has(name),
+        });
+      }
+    }
+    return rankReviewOptions(raw, parentModel);
+  };
+
+  return openDialog((box, done) => {
+    let options = buildOptions();
+    let selectedKey = options[0] ? `${options[0].connectionId}::${options[0].model}` : "";
+    let userPicked = false;
+    const form = el("form");
+    const heading = pr.repo ? `Review ${pr.repo}#${pr.number}` : `Review #${pr.number}`;
+    const desc = parentModel
+      ? `Written by ${modelLabel(parentModel)} · pick a model for the child review session.`
+      : "Pick a model for the child review session.";
+    const search = el("input", "review-model-search");
+    search.type = "search";
+    search.placeholder = "Search models";
+    search.setAttribute("aria-label", "Search models");
+    search.autocomplete = "off";
+    const list = el("div", "review-model-list");
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "Review models");
+    const row = el("div", "row");
+    const cancel = el("button", "btn", "Cancel");
+    const ok = el("button", "btn ink", "Start review");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => done(null));
+    row.append(cancel, ok);
+
+    let shown = [];
+    const currentChoice = () => shown.find((o) => `${o.connectionId}::${o.model}` === selectedKey) || shown[0] || null;
+    const submit = () => {
+      const choice = currentChoice();
+      if (!choice) return;
+      done({ model: choice.model, connectionId: choice.connectionId });
+    };
+    const draw = () => {
+      const typed = search.value.trim();
+      const q = typed.toLowerCase();
+      search.hidden = options.length <= 5 && !typed;
+      shown = q ? options.filter((o) => `${o.model} ${modelLabel(o.model)} ${o.connectionName}`.toLowerCase()
+        .includes(q)) : [...options];
+      if (typed && !shown.length) {
+        shown.push({ model: typed, connectionId: activeId, connectionName: "", custom: true, diffFamily: false });
+      }
+      if (!shown.some((o) => `${o.connectionId}::${o.model}` === selectedKey)) {
+        selectedKey = shown[0] ? `${shown[0].connectionId}::${shown[0].model}` : "";
+      }
+      list.replaceChildren();
+      shown.forEach((opt, i) => {
+        const key = `${opt.connectionId}::${opt.model}`;
+        const selected = key === selectedKey;
+        const btn = el("button", "review-model-opt" + (selected ? " selected" : ""));
+        btn.type = "button";
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(selected));
+        btn.dataset.model = opt.model;
+        btn.dataset.connection = opt.connectionId || "";
+        btn.title = opt.model;
+        btn.append(opt.custom ? el("span", "name", `Use “${opt.model}”`)
+          : modelName(opt.model, modelLabel(opt.model)));
+        if (opt.diffFamily && i === 0 && !q) btn.append(el("span", "review-model-tag", "Different model"));
+        if (multiConn && opt.connectionName) btn.append(el("span", "review-model-conn", opt.connectionName));
+        if (selected) btn.append(icon("check"));
+        btn.addEventListener("click", () => { userPicked = true; selectedKey = key; draw(); });
+        btn.addEventListener("dblclick", () => { userPicked = true; selectedKey = key; submit(); });
+        list.append(btn);
+      });
+      if (!shown.length) list.append(el("p", "empty", "No models available."));
+      ok.disabled = !shown.length;
+    };
+
+    search.addEventListener("input", draw);
+    form.addEventListener("keydown", (event) => {
+      if (event.isComposing || !shown.length) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const cur = shown.findIndex((o) => `${o.connectionId}::${o.model}` === selectedKey);
+        const next = (cur + (event.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length;
+        userPicked = true;
+        selectedKey = `${shown[next].connectionId}::${shown[next].model}`;
+        draw();
+        list.querySelector(".review-model-opt.selected")?.scrollIntoView({ block: "nearest" });
+      }
+    });
+    form.addEventListener("submit", (event) => { event.preventDefault(); submit(); });
+    form.append(el("h2", "", heading), el("p", "", desc), search, list, row);
+    box.append(form);
+    draw();
+    setTimeout(() => (search.hidden ? ok : search).focus());
+
+    // Fetch additional models in the background for ready connections without a saved list.
+    for (const c of sources) {
+      if (c.models?.length || (c.id === activeId && Array.isArray(view.models) && view.models.length)) continue;
+      fetchConnectionModels(c.id).then((got) => {
+        if (!box.isConnected || !Array.isArray(got?.models) || !got.models.length) return;
+        discovered.set(c.id, got.models);
+        const prev = options.find((o) => `${o.connectionId}::${o.model}` === selectedKey);
+        options = buildOptions();
+        if (!userPicked && (!prev || !prev.diffFamily) && options[0]?.diffFamily) {
+          selectedKey = `${options[0].connectionId}::${options[0].model}`;
+        }
+        draw();
+      }).catch(() => {});
+    }
+  }, "review-pr-dialog");
+}
+
+const reviewPrInChildSession = guard(async (sessionRowData, pr) => {
+  if (!sessionRowData?.id || !pr?.url) return;
+  const picked = await pickReviewModel(sessionRowData, pr);
+  if (!picked) return;
+  const res = await api("/api/review", {
+    target: pr.url,
+    parent_id: sessionRowData.id,
+    model: picked.model,
+    connection_id: picked.connectionId,
+  });
+  await openSession(res.id);
+  await loadOverview();
+});
+
 const askSessionToMergePr = guard(async (sid, pr) => {
   if (!sid || !pr) return;
   const ref = pr.url ? `#${pr.number} (${pr.url})` : `#${pr.number}`;
@@ -3238,12 +3432,17 @@ function openPrPopover(anchor, prs, sessionRowData = null) {
     line.append(openBtn);
     const st = (pr.state || "OPEN").toUpperCase();
     if (sessionRowData?.id && (st === "OPEN" || st === "DRAFT")) {
+      const reviewBtn = el("button", "pr-pop-review", "Review");
+      reviewBtn.type = "button";
+      reviewBtn.title = `Review #${pr.number} in a new child session`;
+      reviewBtn.setAttribute("aria-label", reviewBtn.title);
+      reviewBtn.addEventListener("click", () => { closeMenus(); reviewPrInChildSession(sessionRowData, pr); });
       const mergeBtn = el("button", "pr-pop-merge", "Merge");
       mergeBtn.type = "button";
       mergeBtn.title = `Ask session to merge #${pr.number}`;
       mergeBtn.setAttribute("aria-label", mergeBtn.title);
       mergeBtn.addEventListener("click", () => { closeMenus(); askSessionToMergePr(sessionRowData.id, pr); });
-      line.append(mergeBtn);
+      line.append(reviewBtn, mergeBtn);
     }
     rows.push(line);
   }

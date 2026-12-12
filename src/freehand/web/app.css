@@ -1926,13 +1926,36 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .pr-ico.merged.dim { opacity: .48; }
 .pr-ico.closed { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
 #sessions .row .pr-strip:hover .pr-ico { filter: brightness(1.15); }
-.pop.pr-pop { min-width: 320px; max-width: 440px; }
+.pop.pr-pop { min-width: 340px; max-width: 480px; }
 .pr-pop-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .pop.pr-pop .pr-pop-row { flex: 1; width: auto; min-width: 0; padding: 6px 8px; }
-.pop.pr-pop .pr-pop-merge { flex: none; width: auto; padding: 3px 8px; font-size: 11px; font-weight: 500;
-  color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent); border-radius: 6px; white-space: nowrap; }
+.pop.pr-pop .pr-pop-review, .pop.pr-pop .pr-pop-merge { flex: none; width: auto; padding: 3px 8px; font-size: 11px;
+  font-weight: 500; border-radius: 6px; white-space: nowrap; }
+.pop.pr-pop .pr-pop-review { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); }
+.pop.pr-pop .pr-pop-review:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.pop.pr-pop .pr-pop-merge { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent); }
 .pop.pr-pop .pr-pop-merge:hover { background: color-mix(in srgb, var(--ok) 22%, transparent); }
+
+dialog.review-pr-dialog { width: min(460px, calc(100vw - 32px)); }
+dialog.review-pr-dialog .review-model-search { margin-bottom: 8px; }
+dialog.review-pr-dialog .review-model-list { display: flex; flex-direction: column; gap: 2px; max-height: 260px;
+  overflow-y: auto; padding: 4px; border: 1px solid var(--hair); border-radius: 10px; background: var(--side); }
+dialog.review-pr-dialog .review-model-opt { display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: var(--ink); font-size: 13px;
+  text-align: left; cursor: pointer; }
+dialog.review-pr-dialog .review-model-opt:hover { background: var(--hover); }
+dialog.review-pr-dialog .review-model-opt.selected { background: var(--fill-strong); font-weight: 500; }
+dialog.review-pr-dialog .review-model-opt .name { display: inline-flex; align-items: center; gap: 7px;
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog.review-pr-dialog .review-model-opt .name .brand { width: 15px; height: 15px; flex: none; }
+dialog.review-pr-dialog .review-model-conn { font-size: 11px; color: var(--faint); flex: none;
+  max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog.review-pr-dialog .review-model-tag { font-size: 10.5px; font-weight: 500; padding: 1px 6px;
+  border-radius: 999px; flex: none; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent); }
+dialog.review-pr-dialog .review-model-opt .i { width: 14px; height: 14px; flex: none; color: var(--accent); }
 .pr-pop-item { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left; }
 .pr-pop-num { font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
 .pr-pop-num.open { color: var(--ok); }

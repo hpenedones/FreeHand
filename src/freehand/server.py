@@ -440,32 +440,64 @@ class Hub:
                 cur = session.info(root / cur).get("parent_id") or None
         return parent_id
 
-    def start_review(self, target: str) -> dict[str, Any]:
+    def _review_config(self, cwd: Path | None, connection_id: str | None, model: str | None) -> dict[str, Any] | None:
+        """Build a session config for a chosen connection/model without changing the global active connection."""
+        cid = connection_id.strip() if isinstance(connection_id, str) and connection_id.strip() else None
+        chosen = model.strip() if isinstance(model, str) and model.strip() else None
+        if not cid and not chosen:
+            return None
+        base_cwd = cwd or self.cwd
+        if cid:
+            try:
+                cfg = connections.picker_config(cid, base_cwd)
+            except workbench.WorkbenchError as exc:
+                raise ApiError(exc.status, str(exc)) from None
+            if chosen:
+                cfg["model"] = chosen
+                if cfg.get("gateway"):
+                    cfg.update(session.gateway_route(chosen, cfg["gateway"]))
+                cfg.update(session.model_changes(cfg, chosen))
+                cfg["reasoning_effort"] = session.fit_effort(cfg.get("reasoning_effort"),
+                                                             session.model_efforts(cfg, chosen))
+                cfg["api_key_env"] = providers.key_env(cfg, providers.get(cfg.get("provider")))
+            return cfg
+        return session.new_config(base_cwd, interactive=True, overrides={"model": chosen})
+
+    def start_review(self, target: str, *, parent_id: Any = None, model: Any = None,
+                     connection_id: Any = None) -> dict[str, Any]:
         """Start a pre-configured code-review session for a GitHub PR URL or another session's ID."""
         from freehand import gitflow
         raw = target.strip().lstrip("#")
         if not raw:
             raise ApiError(400, "Paste a GitHub PR URL or another session's ID.")
+        parent = self.validate_parent(parent_id)
         pr_match = re.search(r"https?://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)", raw)
         if pr_match:
             owner, repo, num = pr_match.group(1), pr_match.group(2), pr_match.group(3)
             url = f"https://github.com/{owner}/{repo}/pull/{num}"
             cwd: Path | None = None
-            for p in self.projects(None, limit=10**6):
-                if p.get("missing"):
-                    continue
-                cand = Path(p["path"])
-                if not session.trust(cand):
-                    continue
-                if cand.name.lower() == repo.lower():
-                    cwd = cand
-                    break
-                remote_url = gitflow._try(cand, "remote", "get-url", "origin")
-                web = gitflow.web_url(remote_url) if remote_url else None
-                if web and web.lower().endswith(f"/{owner.lower()}/{repo.lower()}"):
-                    cwd = cand
-                    break
-            c = self.create(cwd, worktree=False, kind="review")
+            if parent:
+                parent_info = session.info(session.sessions_dir() / parent)
+                parent_proj = session.project_path(parent_info) or parent_info.get("cwd") or ""
+                if parent_proj and Path(parent_proj).is_dir() and session.trust(Path(parent_proj)):
+                    cwd = Path(parent_proj)
+            if cwd is None:
+                for p in self.projects(None, limit=10**6):
+                    if p.get("missing"):
+                        continue
+                    cand = Path(p["path"])
+                    if not session.trust(cand):
+                        continue
+                    if cand.name.lower() == repo.lower():
+                        cwd = cand
+                        break
+                    remote_url = gitflow._try(cand, "remote", "get-url", "origin")
+                    web = gitflow.web_url(remote_url) if remote_url else None
+                    if web and web.lower().endswith(f"/{owner.lower()}/{repo.lower()}"):
+                        cwd = cand
+                        break
+            cfg = self._review_config(cwd, connection_id, model)
+            c = self.create(cwd, worktree=False, parent_id=parent, kind="review", config=cfg)
             title = f"Review {repo}#{num}"
             session.set_title(c.dir, title)
             prompt = (
@@ -480,7 +512,9 @@ class Hub:
                 "Do not modify files, commit, or post comments on GitHub unless asked."
             )
             c.send(prompt, mode="queue")
-            return {"id": c.dir.name, "title": title, "kind": "review"}
+            created_cfg = json.loads((c.dir / "config.json").read_text(encoding="utf-8"))
+            return {"id": c.dir.name, "title": title, "kind": "review",
+                    "parent_id": parent, "model": str(created_cfg.get("model") or "")}
 
         # Otherwise treat *raw* as a Freehand session ID (exact or unique substring match).
         root = session.sessions_dir()
@@ -498,7 +532,8 @@ class Hub:
         if target_cwd is not None and session.trust(target_cwd) is None:
             session.set_trust(target_cwd, True)
         branch = (target_info.get("worktree") or {}).get("branch") or ""
-        c = self.create(target_cwd, worktree=False, kind="review")
+        cfg = self._review_config(target_cwd, connection_id, model)
+        c = self.create(target_cwd, worktree=False, parent_id=parent, kind="review", config=cfg)
         title = f"Review: {target_title}"[:80]
         session.set_title(c.dir, title)
         where = f"Working directory: `{target_cwd}`" + (f" (branch `{branch}`)" if branch else "") + "."
@@ -515,7 +550,9 @@ class Hub:
             "Do not modify files, commit, or push unless asked."
         )
         c.send(prompt, mode="queue")
-        return {"id": c.dir.name, "title": title, "kind": "review"}
+        created_cfg = json.loads((c.dir / "config.json").read_text(encoding="utf-8"))
+        return {"id": c.dir.name, "title": title, "kind": "review",
+                "parent_id": parent, "model": str(created_cfg.get("model") or "")}
 
     def cleanup_worktree(self, sid: str, *, force: bool = False) -> dict[str, Any]:
         from freehand import gitflow
@@ -949,7 +986,7 @@ class Hub:
         return found
 
     def create(self, cwd: Path | None, worktree: Any = None, parent_id: str | None = None,
-               kind: str | None = None) -> Controller:
+               kind: str | None = None, config: dict[str, Any] | None = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust"). With the worktree_default setting, a session in a Git project gets a worktree of its own
@@ -970,9 +1007,10 @@ class Hub:
             base = str(worktree.get("base") or "")
             target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
             d = session.create(target, interactive=True, worktree={"project": cwd, "branch": worktree["branch"],
-                                                                   "base": base}, web=True, parent_id=parent, kind=kind)
+                                                                   "base": base}, web=True, parent_id=parent,
+                               kind=kind, config=config)
         else:
-            d = session.create(cwd, interactive=True, web=True, parent_id=parent, kind=kind)
+            d = session.create(cwd, interactive=True, web=True, parent_id=parent, kind=kind, config=config)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
@@ -1395,7 +1433,10 @@ class Handler(BaseHTTPRequestHandler):
             return {"id": hub.create(hub.location(data), data.get("worktree"),
                                      parent_id=data.get("parent_id")).dir.name}
         if parts == ["api", "review"]:
-            return hub.start_review(str(data.get("target") or ""))
+            return hub.start_review(str(data.get("target") or ""),
+                                    parent_id=data.get("parent_id"),
+                                    model=data.get("model"),
+                                    connection_id=data.get("connection_id"))
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "settings"]:
