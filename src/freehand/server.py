@@ -114,30 +114,37 @@ def _in_linked_roots(c: Controller, path: Path) -> bool:
     return any(path == r or r in path.parents for r in roots) or workbench.in_related_worktree(workdir, path)
 
 
-def _is_blocked_secret(path: Path, *, in_roots: bool) -> bool:
+def _is_blocked_secret(path: Path) -> bool:
     user_home = Path("~").expanduser()
-    fh_homes = {user_home / ".freehand"}
-    if os.environ.get("FREEHAND_HOME"):
-        fh_homes.add(Path(os.environ["FREEHAND_HOME"]).expanduser())
-    for home in fh_homes:
+    # Check both the active FREEHAND_HOME and default ~/.freehand so an isolated home still blocks real credentials.
+    for home in {auth.home(), user_home / ".freehand"}:
         for name in ("auth.json", "web.json"):
             if _same_file(path, home / name):
                 return True
-    if in_roots:
-        return False
     secret_files = (
         user_home / ".aws" / "credentials",
         user_home / ".config" / "gcloud" / "application_default_credentials.json",
         user_home / ".config" / "gcloud" / "credentials.db",
+        user_home / ".config" / "gcloud" / "access_tokens.db",
         user_home / ".config" / "gh" / "hosts.yml",
+        user_home / ".kube" / "config",
+        user_home / ".docker" / "config.json",
+        user_home / ".git-credentials",
         user_home / ".netrc",
         user_home / ".npmrc",
         user_home / ".pypirc",
+        user_home / ".codex" / "auth.json",
+        user_home / ".claude" / ".credentials.json",
     )
     if any(_same_file(path, secret) for secret in secret_files):
         return True
-    ssh_dir = user_home / ".ssh"
-    return any(_same_file(parent, ssh_dir) for parent in path.parents)
+    secret_dirs = (
+        user_home / ".ssh",
+        user_home / ".gnupg",
+        user_home / ".azure",
+        user_home / ".config" / "gcloud" / "legacy_credentials",
+    )
+    return any(_same_file(parent, secret_dir) for parent in path.parents for secret_dir in secret_dirs)
 
 
 def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path:
@@ -169,10 +176,9 @@ def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path
     try:
         path = Path(raw).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
-        in_roots = _in_linked_roots(c, path)
-        if _is_blocked_secret(path, in_roots=in_roots):
+        if _is_blocked_secret(path):
             raise ApiError(404, "This file cannot be previewed.")
-        if not allow_outside and not in_roots:
+        if not allow_outside and not _in_linked_roots(c, path):
             raise ApiError(404, OUTSIDE_ROOTS_MSG)
         if not path.is_file():
             raise ApiError(404, "This file no longer exists, or is not a regular file.")

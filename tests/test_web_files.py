@@ -580,7 +580,7 @@ def test_post_file_preview_reads_outside_files_readonly_and_blocks_auth_json(cli
     monkeypatch.setenv("FREEHAND_HOME", str(fh_home))
     for secret in (auth_file, fh_home / "AUTH.JSON", web_file, fh_home / "WEB.JSON", hardlink):
         assert client.request(endpoint, {"path": str(secret)})[0] == 404
-    # Well-known user secret files outside session roots are refused too.
+    # Well-known user secret files are refused even if the session workdir is HOME.
     fake_home = tmp_path / "user-home"
     (fake_home / ".ssh").mkdir(parents=True)
     ssh_key = fake_home / ".ssh" / "id_ed25519"
@@ -588,9 +588,18 @@ def test_post_file_preview_reads_outside_files_readonly_and_blocks_auth_json(cli
     (fake_home / ".aws").mkdir()
     aws_creds = fake_home / ".aws" / "credentials"
     aws_creds.write_text("[default]\naws_secret_access_key=x\n")
+    (fake_home / ".kube").mkdir()
+    kube_cfg = fake_home / ".kube" / "config"
+    kube_cfg.write_text("apiVersion: v1\n")
+    (fake_home / ".codex").mkdir()
+    codex_auth = fake_home / ".codex" / "auth.json"
+    codex_auth.write_text('{"token": "x"}')
     monkeypatch.setenv("HOME", str(fake_home))
-    for secret in (ssh_key, aws_creds):
+    for secret in (ssh_key, aws_creds, kube_cfg, codex_auth):
         assert client.request(endpoint, {"path": str(secret)})[0] == 404
+    client.hub.controller(sid).agent.cfg["workdir"] = str(fake_home)
+    assert client.request(endpoint + "?path=" + quote(str(ssh_key), safe=""))[0] == 404
+    assert client.request(endpoint, {"path": str(ssh_key)})[0] == 404
 
 
 def test_clicking_outside_local_file_path_opens_built_in_viewer(chrome_page, tmp_path, monkeypatch):
