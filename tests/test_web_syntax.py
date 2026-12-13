@@ -84,7 +84,8 @@ def test_unknown_or_plain_languages_are_not_guessed(language):
 
 
 def test_large_blocks_are_plain_and_unfinished_strings_are_safe():
-    assert 'class="t-' not in highlight("x " * 31000, "python")
+    assert 'class="t-k"' in highlight("def f(): pass\n" + "x " * 35000, "py")
+    assert 'class="t-' not in highlight("x " * 51000, "python")
     out = highlight('const x = "<img onerror=alert(1)>', "js")
     assert "<img" not in out and "&lt;img" in out
     assert html.unescape(re.sub(r"</?span[^>]*>", "", out)) == 'const x = "<img onerror=alert(1)>'

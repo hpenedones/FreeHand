@@ -154,7 +154,8 @@ function webLink(href, text) {
 // ---- code -----------------------------------------------------------------------------------------------------------
 // Language-specific lexical rules, not a shared bag of keywords: prose in TeX must remain prose.
 const CODE_ALIASES = {
-  py: "python", python3: "python", js: "javascript", node: "javascript", nodejs: "javascript", jsx: "javascript",
+  py: "python", pyi: "python", pyw: "python", python3: "python",
+  js: "javascript", node: "javascript", nodejs: "javascript", jsx: "javascript",
   ts: "typescript", tsx: "typescript", sh: "bash", shell: "bash", zsh: "bash", yml: "yaml", tex: "latex",
   bib: "bibtex", rb: "ruby", rs: "rust", golang: "go", cxx: "cpp", "c++": "cpp", cc: "cpp", h: "c",
   cs: "csharp", "c#": "csharp", kt: "kotlin", html: "markup", xml: "markup", svg: "markup",
@@ -303,7 +304,7 @@ function codeRules(lang) {
 function highlight(code, lang) {
   lang = String(lang || "").toLowerCase();
   lang = Object.hasOwn(CODE_ALIASES, lang) ? CODE_ALIASES[lang] : lang;
-  if (code.length > 60000 || !(Object.hasOwn(CODE_WORDS, lang) || ["latex", "bibtex", "markup"].includes(lang))) {
+  if (code.length > 100000 || !(Object.hasOwn(CODE_WORDS, lang) || ["latex", "bibtex", "markup"].includes(lang))) {
     return esc(code);
   }
   const rules = codeRules(lang), out = [];
