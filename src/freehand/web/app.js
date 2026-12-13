@@ -2385,7 +2385,7 @@ function previewFile(sid, path) {
   drawFilePreview();
   if (tab.data || tab.error || tab.requested) return;
   tab.requested = true;
-  api(`/api/sessions/${sid}/file-preview?path=${encodeURIComponent(path)}`).then((data) => {
+  api(`/api/sessions/${sid}/file-preview`, { path }).then((data) => {
     tab.data = tab.info = data;
   }).catch((err) => { tab.error = err.message; tab.info = err.file; }).finally(() => {
     tab.loading = false;

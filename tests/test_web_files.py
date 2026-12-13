@@ -540,3 +540,66 @@ def test_clicking_printed_local_file_paths_opens_built_in_viewer(chrome_page, tm
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_post_file_preview_reads_outside_files_readonly_and_blocks_auth_json(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(server.tempfile, "gettempdir", lambda: str(tmp_path / "isolated-tmp"))
+    sid = client.request("/api/sessions", {})[1]["id"]
+    outside_dir = tmp_path / "external"
+    outside_dir.mkdir()
+    outside_md = outside_dir / "CLAUDE.md"
+    outside_md.write_text("# User instructions\n\nOutside workdir.\n")
+    outside_html = outside_dir / "page.html"
+    outside_html.write_text("<h1>Hello</h1>")
+    endpoint = f"/api/sessions/{sid}/file-preview"
+    # Requires auth token and valid origin.
+    assert client.request(endpoint, {"path": str(outside_md)}, token=False)[0] == 403
+    assert client.request(endpoint, {"path": str(outside_md)}, headers={"Origin": "https://other.example"})[0] == 403
+    # GET preview, info, download, and native actions remain scoped to session roots.
+    assert client.request(endpoint + "?path=" + quote(str(outside_md), safe=""))[0] == 404
+    assert client.request(f"/api/sessions/{sid}/file-info?path=" + quote(str(outside_md), safe=""))[0] == 404
+    assert client.request(f"/api/sessions/{sid}/download?path=" + quote(str(outside_md), safe=""))[0] == 404
+    assert client.request(f"/api/sessions/{sid}/file-action", {"path": str(outside_md), "action": "open"})[0] == 404
+    # Authenticated POST preview reads outside text/markdown files read-only.
+    status, data = client.request(endpoint, {"path": str(outside_md)})
+    assert status == 200 and data["kind"] == "text" and "Outside workdir." in data["text"]
+    assert not data["can_open"] and not data["can_browse"] and not data["can_preview"]
+    # Outside HTML files render as plain source text without starting an HTML preview server.
+    status, html_data = client.request(endpoint, {"path": str(outside_html)})
+    assert status == 200 and html_data["kind"] == "text" and "preview_url" not in html_data
+    assert not html_data["can_browse"]
+    # Freehand auth.json is always refused.
+    fh_home = tmp_path / "fh-home"
+    fh_home.mkdir()
+    auth_file = fh_home / "auth.json"
+    auth_file.write_text('{"accounts": {}}')
+    monkeypatch.setenv("FREEHAND_HOME", str(fh_home))
+    assert client.request(endpoint, {"path": str(auth_file)})[0] == 404
+
+
+def test_clicking_outside_local_file_path_opens_built_in_viewer(chrome_page, tmp_path, monkeypatch):
+    monkeypatch.setattr(server.tempfile, "gettempdir", lambda: str(tmp_path / "isolated-tmp"))
+    outside_dir = tmp_path / "external"
+    outside_dir.mkdir()
+    claude_md = outside_dir / "CLAUDE.md"
+    claude_md.write_text("# Personal CLAUDE.md\n\nLoaded from outside workdir.\n")
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    httpd, hub = server.make_server(project_dir, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        c = hub.create(None)
+        c.agent.journal("user", text="where is my CLAUDE.md?")
+        c.agent.journal("assistant", text=f"Your file is at `{claude_md}`.")
+        c.mine()
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview)")
+        chrome_page.eval(f"openSession({c.dir.name!r})")
+        chrome_page.wait_for("Boolean(log.querySelector('.file-open'))")
+        chrome_page.eval("log.querySelector('.file-open').click()")
+        chrome_page.wait_for(
+            "view.drawer === 'files' && document.body.textContent.includes('Loaded from outside workdir.')")
+        assert not chrome_page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

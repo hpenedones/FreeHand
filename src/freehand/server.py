@@ -97,11 +97,25 @@ DOWNLOAD_MAX = 100_000_000
 TEXT_PREVIEW_MAX = 2_000_000
 
 
-def linked_file(c: Controller, raw: str) -> Path:
+def _in_linked_roots(c: Controller, path: Path) -> bool:
+    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
+    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    return any(path == r or r in path.parents for r in roots) or workbench.in_related_worktree(workdir, path)
+
+
+def _is_auth_file(path: Path) -> bool:
+    homes = {Path("~").expanduser() / ".freehand"}
+    if os.environ.get("FREEHAND_HOME"):
+        homes.add(Path(os.environ["FREEHAND_HOME"]).expanduser())
+    return any(path == (home / "auth.json").resolve() for home in homes)
+
+
+def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path:
     """Use the session's actual cwd (also for No project), never the server's launch directory.
 
     Resolve symlinks before checking the same roots and registered Git worktrees used for reply images.
-    A link in a reply is not permission to read or open unrelated files elsewhere on the machine.
+    When *allow_outside* is true (explicit read-only UI preview clicks), readable local files outside
+    the session roots are allowed except Freehand's auth.json.
     """
     if not isinstance(raw, str) or not raw or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
@@ -122,12 +136,12 @@ def linked_file(c: Controller, raw: str) -> Path:
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
     workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
-    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     try:
         path = Path(raw).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
-        if (not any(path == r or r in path.parents for r in roots)
-                and not workbench.in_related_worktree(workdir, path)):
+        if _is_auth_file(path):
+            raise ApiError(404, "This file cannot be previewed.")
+        if not allow_outside and not _in_linked_roots(c, path):
             raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
                            "and the session or temporary directories.")
         if not path.is_file():
@@ -1498,6 +1512,20 @@ class Handler(BaseHTTPRequestHandler):
             return hub.settings(hub.location(data))
         if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "file-preview":
+                path = linked_file(c, data.get("path", ""), allow_outside=True)
+                in_roots = _in_linked_roots(c, path)
+                info = file_preview(path)
+                if not in_roots:
+                    if info["kind"] in ("pdf", "image"):
+                        raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
+                                       "and the session or temporary directories.")
+                    if info["kind"] == "html":
+                        info["kind"] = "text"
+                    info["can_open"] = info["can_browse"] = info["can_preview"] = False
+                elif info["kind"] == "html":
+                    info["preview_url"] = hub.html_previews.url(path)
+                return info
             if action == "file-action":
                 path = linked_file(c, data.get("path", ""))
                 action = str(data.get("action", ""))
