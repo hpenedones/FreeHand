@@ -563,18 +563,34 @@ def test_post_file_preview_reads_outside_files_readonly_and_blocks_auth_json(cli
     # Authenticated POST preview reads outside text/markdown files read-only.
     status, data = client.request(endpoint, {"path": str(outside_md)})
     assert status == 200 and data["kind"] == "text" and "Outside workdir." in data["text"]
-    assert not data["can_open"] and not data["can_browse"] and not data["can_preview"]
+    assert not data["can_open"] and not data["can_browse"] and not data["can_edit"] and not data["can_preview"]
     # Outside HTML files render as plain source text without starting an HTML preview server.
     status, html_data = client.request(endpoint, {"path": str(outside_html)})
     assert status == 200 and html_data["kind"] == "text" and "preview_url" not in html_data
-    assert not html_data["can_browse"]
-    # Freehand auth.json is always refused.
+    assert not html_data["can_browse"] and not html_data["can_edit"]
+    # Freehand auth.json and web.json are always refused, including via different case or hard links.
     fh_home = tmp_path / "fh-home"
     fh_home.mkdir()
     auth_file = fh_home / "auth.json"
     auth_file.write_text('{"accounts": {}}')
+    web_file = fh_home / "web.json"
+    web_file.write_text('{"token": "secret"}')
+    hardlink = outside_dir / "copy.json"
+    hardlink.hardlink_to(auth_file)
     monkeypatch.setenv("FREEHAND_HOME", str(fh_home))
-    assert client.request(endpoint, {"path": str(auth_file)})[0] == 404
+    for secret in (auth_file, fh_home / "AUTH.JSON", web_file, fh_home / "WEB.JSON", hardlink):
+        assert client.request(endpoint, {"path": str(secret)})[0] == 404
+    # Well-known user secret files outside session roots are refused too.
+    fake_home = tmp_path / "user-home"
+    (fake_home / ".ssh").mkdir(parents=True)
+    ssh_key = fake_home / ".ssh" / "id_ed25519"
+    ssh_key.write_text("PRIVATE KEY")
+    (fake_home / ".aws").mkdir()
+    aws_creds = fake_home / ".aws" / "credentials"
+    aws_creds.write_text("[default]\naws_secret_access_key=x\n")
+    monkeypatch.setenv("HOME", str(fake_home))
+    for secret in (ssh_key, aws_creds):
+        assert client.request(endpoint, {"path": str(secret)})[0] == 404
 
 
 def test_clicking_outside_local_file_path_opens_built_in_viewer(chrome_page, tmp_path, monkeypatch):

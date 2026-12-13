@@ -97,17 +97,47 @@ DOWNLOAD_MAX = 100_000_000
 TEXT_PREVIEW_MAX = 2_000_000
 
 
+OUTSIDE_ROOTS_MSG = ("This file is outside the session's working directory, its Git worktrees, "
+                     "and the session or temporary directories.")
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _in_linked_roots(c: Controller, path: Path) -> bool:
     workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
     roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     return any(path == r or r in path.parents for r in roots) or workbench.in_related_worktree(workdir, path)
 
 
-def _is_auth_file(path: Path) -> bool:
-    homes = {Path("~").expanduser() / ".freehand"}
+def _is_blocked_secret(path: Path, *, in_roots: bool) -> bool:
+    user_home = Path("~").expanduser()
+    fh_homes = {user_home / ".freehand"}
     if os.environ.get("FREEHAND_HOME"):
-        homes.add(Path(os.environ["FREEHAND_HOME"]).expanduser())
-    return any(path == (home / "auth.json").resolve() for home in homes)
+        fh_homes.add(Path(os.environ["FREEHAND_HOME"]).expanduser())
+    for home in fh_homes:
+        for name in ("auth.json", "web.json"):
+            if _same_file(path, home / name):
+                return True
+    if in_roots:
+        return False
+    secret_files = (
+        user_home / ".aws" / "credentials",
+        user_home / ".config" / "gcloud" / "application_default_credentials.json",
+        user_home / ".config" / "gcloud" / "credentials.db",
+        user_home / ".config" / "gh" / "hosts.yml",
+        user_home / ".netrc",
+        user_home / ".npmrc",
+        user_home / ".pypirc",
+    )
+    if any(_same_file(path, secret) for secret in secret_files):
+        return True
+    ssh_dir = user_home / ".ssh"
+    return any(_same_file(parent, ssh_dir) for parent in path.parents)
 
 
 def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path:
@@ -115,7 +145,7 @@ def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path
 
     Resolve symlinks before checking the same roots and registered Git worktrees used for reply images.
     When *allow_outside* is true (explicit read-only UI preview clicks), readable local files outside
-    the session roots are allowed except Freehand's auth.json.
+    the session roots are allowed except Freehand credentials and well-known user secret files.
     """
     if not isinstance(raw, str) or not raw or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
@@ -139,11 +169,11 @@ def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path
     try:
         path = Path(raw).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
-        if _is_auth_file(path):
+        in_roots = _in_linked_roots(c, path)
+        if _is_blocked_secret(path, in_roots=in_roots):
             raise ApiError(404, "This file cannot be previewed.")
-        if not allow_outside and not _in_linked_roots(c, path):
-            raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
-                           "and the session or temporary directories.")
+        if not allow_outside and not in_roots:
+            raise ApiError(404, OUTSIDE_ROOTS_MSG)
         if not path.is_file():
             raise ApiError(404, "This file no longer exists, or is not a regular file.")
         return path
@@ -1518,11 +1548,10 @@ class Handler(BaseHTTPRequestHandler):
                 info = file_preview(path)
                 if not in_roots:
                     if info["kind"] in ("pdf", "image"):
-                        raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
-                                       "and the session or temporary directories.")
+                        raise ApiError(404, OUTSIDE_ROOTS_MSG)
                     if info["kind"] == "html":
                         info["kind"] = "text"
-                    info["can_open"] = info["can_browse"] = info["can_preview"] = False
+                    info["can_open"] = info["can_browse"] = info["can_edit"] = info["can_preview"] = False
                 elif info["kind"] == "html":
                     info["preview_url"] = hub.html_previews.url(path)
                 return info
