@@ -440,3 +440,103 @@ def test_svg_code_block_renders_sandboxed_img_preview_with_source_toggle():
     # Incomplete streaming SVG stays in source mode until </svg> arrives
     partial = markdown("```svg\n<svg viewBox=\"0 0 10 10\"><circle cx=\"5\"")
     assert "svg-block" not in partial
+
+
+@pytest.mark.parametrize("source, expected_file, expected_text, tail", [
+    ("src/freehand/web/md.js", "src/freehand/web/md.js", "src/freehand/web/md.js", ""),
+    ("See src/freehand/server.py:125.", "src/freehand/server.py", "src/freehand/server.py:125", "."),
+    ("At src/freehand/server.py:125:10!", "src/freehand/server.py", "src/freehand/server.py:125:10", "!"),
+    ("Check src/freehand/server.py#L125-L140,", "src/freehand/server.py", "src/freehand/server.py#L125-L140", ","),
+    ("/tmp/review.pdf", "/tmp/review.pdf", "/tmp/review.pdf", ""),
+    ("~/notes/todo.md", "~/notes/todo.md", "~/notes/todo.md", ""),
+    ("./notes.md", "./notes.md", "./notes.md", ""),
+    ("../README.md", "../README.md", "../README.md", ""),
+    ("file:///tmp/review.pdf", "file:///tmp/review.pdf", "file:///tmp/review.pdf", ""),
+    (r"C:\Projects\review.pdf", r"C:\Projects\review.pdf", r"C:\Projects\review.pdf", ""),
+    ("C:/Projects/review.pdf", "C:/Projects/review.pdf", "C:/Projects/review.pdf", ""),
+    ("(src/review_(7).pdf).", "src/review_(7).pdf", "src/review_(7).pdf", ")."),
+    ("查看/tmp/report.pdf。", "/tmp/report.pdf", "/tmp/report.pdf", "。"),
+    ("查看src/app.py，", "src/app.py", "src/app.py", "，"),
+    ("./Makefile", "./Makefile", "./Makefile", ""),
+    ("docker/Dockerfile", "docker/Dockerfile", "docker/Dockerfile", ""),
+    ("./.gitignore", "./.gitignore", "./.gitignore", ""),
+    ("app/.env.local", "app/.env.local", "app/.env.local", ""),
+])
+def test_bare_local_file_paths_become_file_controls(source, expected_file, expected_text, tail):
+    html = markdown(source)
+    assert html.count('class="file-open"') == 1
+    assert f'data-file="{expected_file}"' in html
+    assert f'{expected_text}</button>' in html
+    assert 'class="file-more"' in html
+    if tail:
+        assert f'</span>{tail}' in html
+
+
+@pytest.mark.parametrize("source, expected_file, expected_code", [
+    ("`src/freehand/web/md.js`", "src/freehand/web/md.js", "src/freehand/web/md.js"),
+    ("`src/freehand/server.py:125`", "src/freehand/server.py", "src/freehand/server.py:125"),
+    ("`/tmp/report.pdf`", "/tmp/report.pdf", "/tmp/report.pdf"),
+    ("`README.md`", "README.md", "README.md"),
+    ("`server.py:42`", "server.py", "server.py:42"),
+    ("`Makefile`", "Makefile", "Makefile"),
+    ("`.gitignore`", ".gitignore", ".gitignore"),
+    ("[md.js:844](src/freehand/web/md.js:844)", "src/freehand/web/md.js", None),
+    ("[server.py:42](server.py:42)", "server.py", None),
+])
+def test_inline_code_and_line_loc_file_paths_become_file_controls(source, expected_file, expected_code):
+    html = markdown(source)
+    assert html.count('class="file-open"') == 1
+    assert f'data-file="{expected_file}"' in html
+    if expected_code is not None:
+        assert f'<code>{expected_code}</code></button>' in html
+
+
+@pytest.mark.parametrize("source", [
+    "//evil.example/file.md",
+    "file:relative.txt",
+    "github.com/org/repo/blob/main/file.py",
+    "example.com/index.html",
+    "Built with Node.js and Next.js.",
+    "Use and/or, yes/no, text/html, application/json, v1.0/v2.0, 1/2.5.",
+    "GET /api/sessions/123/file-preview",
+    "Directory src/freehand/web has files.",
+    "`console.log`",
+    "`window.location`",
+    "`os.path`",
+    "`pytest tests/test_web_files.py`",
+    "`https://example.test/a.py`",
+    "`tel:123456`",
+    "[call](tel:123456)",
+    "```text\nsrc/freehand/web/md.js\n/tmp/report.pdf\n```",
+])
+def test_non_file_paths_and_code_expressions_stay_plain(source):
+    assert "data-file=" not in markdown(source)
+
+
+def test_clicking_printed_local_file_paths_opens_built_in_viewer(chrome_page, tmp_path):
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        c = hub.create(None)
+        (c.cwd / "src").mkdir()
+        hello = c.cwd / "src" / "hello.py"
+        hello.write_text("def greet():\n    return 'hi from hello'\n")
+        (c.cwd / "notes.md").write_text("# Notes\n\nBuilt-in viewer works.\n")
+        raw = f"Updated src/hello.py:2, `notes.md`, and {hello}."
+        c.agent.journal("user", text="Show me the files")
+        c.agent.journal("assistant", text=raw)
+        c.mine()
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview)")
+        chrome_page.eval(f"openSession({c.dir.name!r})")
+        chrome_page.wait_for("log.querySelectorAll('.file-open').length === 3")
+        chrome_page.eval("log.querySelectorAll('.file-open')[0].click()")
+        chrome_page.wait_for("view.drawer === 'files' && document.body.textContent.includes('hi from hello')")
+        chrome_page.eval("log.querySelectorAll('.file-open')[1].click()")
+        chrome_page.wait_for("document.body.textContent.includes('Built-in viewer works.')")
+        chrome_page.eval("log.querySelectorAll('.file-open')[2].click()")
+        chrome_page.wait_for("document.body.textContent.includes('hi from hello')")
+        assert not chrome_page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

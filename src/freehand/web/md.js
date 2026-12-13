@@ -811,10 +811,90 @@ function bareWebLinks(source, link) {
   });
 }
 
+const FILE_LOC = /(?::\d+(?:-\d+|:\d+(?:-\d+(?::\d+)?)?)?|#L\d+(?:-L?\d+)?)$/i;
+const KNOWN_FILE_EXTS = new Set((
+  "py pyi pyw js mjs cjs jsx ts tsx css scss less sass html htm xml svg md markdown rst txt log csv tsv json jsonl "
+  + "jsonc yaml yml toml ini cfg conf env lock sh bash zsh fish ps1 bat cmd rs go c h cpp hpp cc hh cxx hxx java kt "
+  + "kts swift rb php pl pm lua r rmd jl ex exs erl hs ml mli scala clj cljs dart zig nim v sql graphql gql proto tf "
+  + "tfvars hcl vue svelte astro prisma dockerfile mk cmake gradle properties pdf png jpg jpeg gif webp bmp ico avif "
+  + "heic doc docx xls xlsx ppt pptx odt ods odp rtf epub tex bib sty cls zip tar gz tgz bz2 xz 7z rar diff patch "
+  + "ipynb wasm mp3 mp4 wav mov avi mkv webm"
+).split(" "));
+const KNOWN_FILE_NAMES = new Set((
+  "makefile gnumakefile dockerfile containerfile jenkinsfile vagrantfile procfile gemfile rakefile brewfile justfile "
+  + "caddyfile cmakelists.txt license readme changelog copying notice authors codeowners"
+).split(" "));
+const KNOWN_DOTFILES = new Set((
+  ".gitignore .gitattributes .gitmodules .dockerignore .editorconfig .env .eslintrc .prettierrc .npmrc .nvmrc "
+  + ".python-version .tool-versions .bashrc .zshrc .profile .zprofile .bash_profile"
+).split(" "));
+const WEB_TLDS = /\.(?:com|org|net|io|dev|ai|co|edu|gov|app|xyz|test|example|invalid|localhost)$/i;
+
+function stripFileLoc(raw) {
+  const m = FILE_LOC.exec(raw);
+  if (!m) return raw;
+  const base = raw.slice(0, m.index);
+  return base && (/[\\/.]/.test(base) || KNOWN_FILE_NAMES.has(base.toLowerCase())) ? base : raw;
+}
+
+function parseLocalFile(raw, allowBareName = false) {
+  if (!raw || /[\s\u0000-\u001f]/.test(raw) || /^(?:\/\/|\\\\)/.test(raw)) return null;
+  const base = stripFileLoc(raw);
+  if (!base || /[\\/]$/.test(base)) return null;
+  const isFileUri = /^file:\/\/(?:localhost)?\//i.test(base);
+  const isWinDrive = /^[a-z]:[/\\]/i.test(base);
+  if (!isFileUri && !isWinDrive && /^[a-z][a-z0-9+.-]*:/i.test(base)) return null;
+  const body = isFileUri ? base.replace(/^file:\/\/(?:localhost)?/i, "") : base;
+  const hasSep = /[\\/]/.test(body);
+  if (!hasSep && !allowBareName) return null;
+  if (hasSep && !isFileUri && !isWinDrive && !/^(?:\/|\.{1,2}[\\/]|~[\\/])/.test(body)) {
+    const first = body.split(/[\\/]/)[0];
+    if (!first || WEB_TLDS.test(first)) return null;
+  }
+  const name = body.split(/[\\/]/).pop();
+  if (!name || name === "." || name === "..") return null;
+  const lower = name.toLowerCase();
+  if (!hasSep && (lower === "console.log" || /[@:]/.test(name))) return null;
+  const known = KNOWN_FILE_NAMES.has(lower) || KNOWN_DOTFILES.has(lower) || /^\.env\.[a-z0-9._-]+$/i.test(name);
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1) : "";
+  const extOk = hasSep ? /^[A-Za-z][A-Za-z0-9]{0,11}$/.test(ext) : KNOWN_FILE_EXTS.has(ext.toLowerCase());
+  return known || extOk ? base : null;
+}
+
+function fileLinkHtml(href, text) {
+  return `<span class="file-link"><button type="button" class="file-open" data-file="${href}"`
+    + ` title="Preview ${href}">${fileIcon(href)}${text}</button>`
+    + `<button type="button" class="file-more" data-file="${href}"`
+    + ` aria-label="File actions: ${href}" title="File actions" aria-haspopup="menu">⋯</button></span>`;
+}
+
+function bareFileLinks(source, fileLink) {
+  const candidate = new RegExp(
+    /(?<![\w@./\\:+-])(?:file:\/\/(?:localhost)?\/|[a-zA-Z]:[/\\]|(?:~|\.{1,2})?\/|[A-Za-z0-9._-]+\/)/.source
+    + /(?:(?!&(?:lt|gt|quot|#39);)[^\s<>\u0000-\u0003，。！？；：、“”‘’（）【】《》])+/.source,
+    "g",
+  );
+  return source.replace(candidate, (whole) => {
+    let raw = whole;
+    while (raw) {
+      const last = raw.slice(-1), open = { ")": "(", "]": "[", "}": "{" }[last];
+      if (open) {
+        if (raw.split(last).length <= raw.split(open).length) break;
+      } else if (!/[.,;:!?*~]/.test(last) || /&(?:amp|lt|gt|quot|#39);$/.test(raw)) break;
+      raw = raw.slice(0, -1);
+    }
+    const path = parseLocalFile(raw, false);
+    if (!path) return whole;
+    return fileLink(path, raw) + whole.slice(raw.length);
+  });
+}
+
 function inline(source) {
   // code first, then math: a $ in `code` is code; both are put back once the rest is marked up
-  const codes = [], maths = [];
+  const codes = [], rawCodes = [], maths = [];
   let s = String(source).replace(/[\u0000-\u0003]/g, "").replace(/`([^`\n]+)`/g, (_, code) => {
+    rawCodes.push(code);
     codes.push(esc(code));
     return `\u0000${codes.length - 1}\u0000`;
   }).replace(INLINE_MATH, (whole, paren, bracket, double, dollar) => {
@@ -832,6 +912,7 @@ function inline(source) {
     : `<img class="md-img" alt="${alt}" data-path="${src}">`));
   // an address may hold parentheses of its own (Wikipedia's do): a pair inside it is part of it
   const link = (href, text) => hold(webLink(href, text));
+  const fileLink = (href, text) => hold(fileLinkHtml(href, text));
   const destination = new RegExp(/\[([^\]\n]+)\]\([ \t]*/.source
     + /(&lt;[^\n]*?&gt;|(?:[^\s()\u0000-\u0003]|\([^\s()\u0000-\u0003]*\))+)/.source
     + /(?:\s+&quot;[^\n]*?&quot;)?[ \t]*\)/.source, "g");
@@ -839,20 +920,22 @@ function inline(source) {
     const href = raw.startsWith("&lt;") ? raw.slice(4, -4) : raw;
     if (!href || /[\u0000-\u0003]/.test(href)) return whole;
     if (/^https?:\/\//i.test(href)) return link(href, text);
-    if (/^(?:[a-z][a-z0-9+.-]*:|[?#]|\/\/|\\)/i.test(href)
-        && !/^file:\/\//i.test(href) && !/^[a-z]:[/\\]/i.test(href)) return whole;
-    return hold(`<span class="file-link"><button type="button" class="file-open" data-file="${href}"`
-      + ` title="Preview ${href}">${fileIcon(href)}${text}</button>`
-      + `<button type="button" class="file-more" data-file="${href}"`
-      + ` aria-label="File actions: ${href}" title="File actions" aria-haspopup="menu">⋯</button></span>`);
+    const file = stripFileLoc(href);
+    if (/^(?:[a-z][a-z0-9+.-]*:|[?#]|\/\/|\\)/i.test(file)
+        && !/^file:\/\//i.test(file) && !/^[a-z]:[/\\]/i.test(file)) return whole;
+    return fileLink(file, text);
   }).replace(/&lt;(https?:\/\/(?:(?!&(?:lt|gt);)[^\s\u0000-\u0003])+)&gt;/gi, (_, href) => link(href, href));
-  s = bareWebLinks(s, link)
+  s = bareFileLinks(bareWebLinks(s, link), fileLink)
        .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
        .replace(/(^|[^_\w])__([^_\n]+)__(?![_\w])/g, "$1<strong>$2</strong>")
        .replace(/(^|[^*\w])\*([^*\s][^*\n]*)\*(?![*\w])/g, "$1<em>$2</em>")
        .replace(/(^|[^_\w])_([^_\s][^_\n]*)_(?![_\w])/g, "$1<em>$2</em>")
        .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
        .replace(/\n/g, "<br>")
+       .replace(/\u0000(\d+)\u0000/g, (_, i) => {
+         const file = !/[[\]<>|;$*?"'{}=,!]/.test(rawCodes[i]) && parseLocalFile(rawCodes[i], true);
+         return file ? fileLinkHtml(esc(file), `<code>${codes[i]}</code>`) : `<code>${codes[i]}</code>`;
+       })
        .replace(/\u0001(\d+)\u0001/g, (_, i) => links[i])
        .replace(/\u0002(\d+)\u0002/g, (_, i) => maths[i]);
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
