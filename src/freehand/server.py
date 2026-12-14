@@ -147,6 +147,21 @@ def _is_blocked_secret(path: Path) -> bool:
     return any(_same_file(parent, secret_dir) for parent in path.parents for secret_dir in secret_dirs)
 
 
+def _in_session_folder(session_dir: Path, rel: Path) -> Path | None:
+    """Agents often save artifacts in a subfolder of the session folder but mention them by a bare relative name."""
+    if ".." in rel.parts:
+        return None
+    if (session_dir / rel).is_file():
+        return session_dir / rel
+    matches = []
+    for root, dirs, _files in os.walk(session_dir):
+        if Path(root) == session_dir:
+            dirs[:] = [d for d in dirs if d != "log"]  # command output copies would shadow the real file
+        if (Path(root) / rel).is_file():
+            matches.append(Path(root) / rel)
+    return matches[0] if len(matches) == 1 else None
+
+
 def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path:
     """Use the session's actual cwd (also for No project), never the server's launch directory.
 
@@ -175,7 +190,9 @@ def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path
     workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
     try:
         path = Path(raw).expanduser()
-        path = (path if path.is_absolute() else workdir / path).resolve()
+        if not path.is_absolute():
+            path = workdir / path if (workdir / path).exists() else _in_session_folder(c.dir, path) or workdir / path
+        path = path.resolve()
         if _is_blocked_secret(path):
             raise ApiError(404, "This file cannot be previewed.")
         if not allow_outside and not _in_linked_roots(c, path):

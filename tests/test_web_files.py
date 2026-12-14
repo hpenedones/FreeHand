@@ -628,3 +628,25 @@ def test_clicking_outside_local_file_path_opens_built_in_viewer(chrome_page, tmp
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_relative_link_falls_back_to_a_unique_file_in_the_session_folder(client):
+    sid = client.request("/api/sessions", {})[1]["id"]
+    session_dir = client.hub.controller(sid).dir
+    (session_dir / "deck").mkdir()
+    (session_dir / "deck" / "notes.md").write_text("# Deck notes\n")
+    (session_dir / "log" / "outputs").mkdir(parents=True, exist_ok=True)
+    (session_dir / "log" / "outputs" / "notes.md").write_text("# Command output copy\n")
+    endpoint = f"/api/sessions/{sid}/file-preview"
+    status, data = client.request(endpoint, {"path": "notes.md"})
+    assert status == 200 and "Deck notes" in data["text"]
+    assert data["path"] == str((session_dir / "deck" / "notes.md").resolve())
+    # The working directory still wins when the file exists there.
+    (client.hub.cwd / "notes.md").write_text("# Project notes\n")
+    assert "Project notes" in client.request(endpoint, {"path": "notes.md"})[1]["text"]
+    # Ambiguous names are not guessed.
+    (client.hub.cwd / "notes.md").unlink()
+    (session_dir / "other").mkdir()
+    (session_dir / "other" / "notes.md").write_text("# Other\n")
+    assert client.request(endpoint, {"path": "notes.md"})[0] == 404
+    assert client.request(endpoint, {"path": "../notes.md"})[0] == 404
