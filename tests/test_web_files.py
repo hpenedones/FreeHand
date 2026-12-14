@@ -650,3 +650,31 @@ def test_relative_link_falls_back_to_a_unique_file_in_the_session_folder(client)
     (session_dir / "other" / "notes.md").write_text("# Other\n")
     assert client.request(endpoint, {"path": "notes.md"})[0] == 404
     assert client.request(endpoint, {"path": "../notes.md"})[0] == 404
+
+
+def test_elided_or_bare_link_resolves_to_a_unique_file_in_the_session_folder_or_workdir(client):
+    sid = client.request("/api/sessions", {})[1]["id"]
+    session_dir = client.hub.controller(sid).dir
+    (session_dir / "deck").mkdir()
+    pdf = session_dir / "deck" / "weekly.pdf"
+    pdf.write_bytes(b"%PDF-1.4 deck")
+    page = client.hub.cwd / "docs" / "updates" / "weekly.html"
+    page.parent.mkdir(parents=True)
+    page.write_text("<h1>Deck</h1>")
+    endpoint = f"/api/sessions/{sid}/file-preview"
+
+    def resolved(path):
+        status, data = client.request(endpoint, {"path": path})
+        return data.get("path") if status == 200 else status
+
+    for elided in ("…/deck/weekly.pdf", ".../deck/weekly.pdf", f"…/{session_dir.name}/deck/weekly.pdf"):
+        assert resolved(elided) == str(pdf.resolve())
+    assert resolved("weekly.html") == str(page.resolve())
+    assert resolved("…/updates/weekly.html") == str(page.resolve())
+    # Only the trailing parts must match, in order, and nothing outside the two roots is searched.
+    assert resolved("…/other/weekly.pdf") == 404
+    assert resolved("…/../weekly.pdf") == 404
+    assert resolved("deck/…/weekly.pdf") == 404
+    # A name found in both roots is ambiguous.
+    (client.hub.cwd / "docs" / "weekly.pdf").write_bytes(b"%PDF-1.4 other")
+    assert resolved("weekly.pdf") == 404

@@ -147,19 +147,36 @@ def _is_blocked_secret(path: Path) -> bool:
     return any(_same_file(parent, secret_dir) for parent in path.parents for secret_dir in secret_dirs)
 
 
-def _in_session_folder(session_dir: Path, rel: Path) -> Path | None:
-    """Agents often save artifacts in a subfolder of the session folder but mention them by a bare relative name."""
-    if ".." in rel.parts:
+ELISIONS = ("\u2026", "...")       # replies shorten a long path as `…/deck/report.pdf`
+LINK_SEARCH_MAX = 20000            # files looked through for a relative reply link not found where it points
+
+
+def _unique_match(session_dir: Path, workdir: Path, rel: Path) -> Path | None:
+    """Agents often mention a file by a bare name, a path relative to a subfolder, or an elided `…/a/b.pdf`.
+
+    Find the one file in the session folder or the working directory whose path ends with those parts.
+    """
+    parts = rel.parts[1:] if rel.parts and rel.parts[0] in ELISIONS else rel.parts
+    if not parts or ".." in parts or any(p in ELISIONS for p in parts):
         return None
-    if (session_dir / rel).is_file():
-        return session_dir / rel
-    matches = []
-    for root, dirs, _files in os.walk(session_dir):
-        if Path(root) == session_dir:
-            dirs[:] = [d for d in dirs if d != "log"]  # command output copies would shadow the real file
-        if (Path(root) / rel).is_file():
-            matches.append(Path(root) / rel)
-    return matches[0] if len(matches) == 1 else None
+    roots = [session_dir, workdir]
+    for root in roots:
+        if (root / Path(*parts)).is_file():
+            return root / Path(*parts)
+    matches, seen = set(), 0
+    for root in roots:
+        for top, dirs, files in os.walk(root):
+            # Command output copies would shadow the real file; hidden and dependency folders are not artifacts.
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__")
+                       and not (top == str(session_dir) and d == "log")]
+            seen += len(files) + len(dirs)
+            if parts[-1] in files:
+                candidate = Path(top, parts[-1])
+                if candidate.parts[-len(parts):] == parts:
+                    matches.add(candidate.resolve())
+            if seen > LINK_SEARCH_MAX or len(matches) > 1:
+                return None
+    return matches.pop() if len(matches) == 1 else None
 
 
 def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path:
@@ -191,7 +208,8 @@ def linked_file(c: Controller, raw: str, *, allow_outside: bool = False) -> Path
     try:
         path = Path(raw).expanduser()
         if not path.is_absolute():
-            path = workdir / path if (workdir / path).exists() else _in_session_folder(c.dir, path) or workdir / path
+            found = workdir / path
+            path = found if found.exists() else _unique_match(c.dir, workdir, path) or found
         path = path.resolve()
         if _is_blocked_secret(path):
             raise ApiError(404, "This file cannot be previewed.")
