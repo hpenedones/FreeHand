@@ -366,3 +366,25 @@ def test_report_changes_uses_branch_diff_after_mid_turn_branch_switch(client):
     change_ev = next(e for e in events if e.get("type") == "changes")
     assert change_ev.get("scope") == "branch"
     assert [f["path"] for f in change_ev["files"]] == ["fix.txt"]
+
+
+def test_push_rejects_leading_dash_branch_name(client):
+    from freehand.workbench import WorkbenchError
+    cwd = client.hub.cwd
+    repo(cwd)
+    evil = cwd / "evil.sh"
+    evil.write_text("#!/bin/sh\ntouch PWNED_BY_GITFLOW_PUSH\n")
+    evil.chmod(0o755)
+    git(cwd, "update-ref", "refs/heads/--receive-pack=./evil.sh", "HEAD")
+    git(cwd, "symbolic-ref", "HEAD", "refs/heads/--receive-pack=./evil.sh")
+    git(cwd, "remote", "add", "origin", ".")
+
+    with pytest.raises(WorkbenchError, match="Invalid branch name"):
+        gitflow.push(cwd)
+    assert not (cwd / "PWNED_BY_GITFLOW_PUSH").exists()
+
+    sid = create(client)
+    status, data = post(client, "git", sid, action="push", upstream="origin", confirm=True)
+    assert status == 400 and "Invalid branch name" in data["error"]
+    assert not (cwd / "PWNED_BY_GITFLOW_PUSH").exists()
+
