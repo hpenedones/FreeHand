@@ -3,6 +3,7 @@ pull request), the branch, and a worktree of its own for a new conversation. Not
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import threading
@@ -17,6 +18,18 @@ from freehand.workbench import WorkbenchError, git, git_root, require, run
 _PRS: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
 _PRS_LOCK = threading.Lock()
 PR_TTL = 60.0
+
+
+def find_gh() -> str | None:
+    """The GitHub CLI: on PATH, or where Homebrew and installers put it, which a server started from the desktop (with
+    the short PATH of a graphical session) would not find by PATH alone."""
+    found = shutil.which("gh")
+    if found:
+        return found
+    for place in (Path.home() / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+        if os.access(place / "gh", os.X_OK):
+            return str(place / "gh")
+    return None
 
 
 def web_url(remote: str) -> str | None:
@@ -45,7 +58,8 @@ def default_branch(root: Path, remote: str) -> str:
 def pull_request(root: Path, branch: str) -> dict[str, Any] | None:
     """The open or last pull request of *branch*, through the GitHub CLI when it is installed and signed in. A
     minute's cache: the header asks after every turn, and `gh` asks the network."""
-    if not branch or not shutil.which("gh"):
+    gh = find_gh()
+    if not branch or not gh:
         return None
     key = (str(root), branch)
     with _PRS_LOCK:
@@ -54,7 +68,7 @@ def pull_request(root: Path, branch: str) -> dict[str, Any] | None:
             return cached[1]
     found = None
     try:
-        out = run(root, ["gh", "pr", "view", branch, "--json", "number,url,state,title"], timeout=8)
+        out = run(root, [gh, "pr", "view", branch, "--json", "number,url,state,title"], timeout=8)
         data = json.loads(out)
         if isinstance(data, dict) and data.get("url"):
             found = {k: data.get(k) for k in ("number", "url", "state", "title")}
@@ -100,7 +114,7 @@ def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
            "changed": [line[3:].split(" -> ")[-1].strip('"') for line in files[:20]],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
            "web": web_url(_try(root, "remote", "get-url", remote)) if remote else None,
-           "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
+           "worktree": main != root, "main": str(main), "gh": find_gh(),
            "branches": _try(root, "for-each-ref", "--sort=-committerdate",
                             "--format=%(refname:short)", "refs/heads").splitlines(),
            "pr": pull_request(root, branch) if pr and remote and branch and branch != base else None}
@@ -170,7 +184,7 @@ def create_pr(root: Path, title: str = "", body: str = "") -> dict[str, Any]:
         push(root)
     forget_pull_request(root, s["branch"])
     if s["gh"]:
-        args = ["gh", "pr", "create", "--head", s["branch"]]
+        args = [s["gh"], "pr", "create", "--head", s["branch"]]
         args += ["--base", s["default"]] if s["default"] else []
         args += ["--title", title[:300], "--body", body[:20000]] if title.strip() else ["--fill"]
         out = run(root, args, timeout=120)
@@ -412,7 +426,8 @@ def _normalize_pr(data: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _schedule_pr_fetch(kind: str, target: str, cwd: Path) -> None:
-    if not shutil.which("gh"):
+    gh = find_gh()
+    if not gh:
         return
     cache_key = (kind, target)
     now = time.monotonic()
@@ -428,7 +443,7 @@ def _schedule_pr_fetch(kind: str, target: str, cwd: Path) -> None:
         found = None
         try:
             arg = target.split("\0", 1)[1] if kind == "branch" else target
-            out = run(cwd, ["gh", "pr", "view", arg, "--json",
+            out = run(cwd, [gh, "pr", "view", arg, "--json",
                             "number,url,state,isDraft,title,headRefName"], timeout=8)
             raw = json.loads(out)
             if isinstance(raw, dict):

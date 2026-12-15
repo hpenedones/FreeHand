@@ -86,8 +86,20 @@ def test_web_addresses_of_remotes():
     assert gitflow.web_url("/some/local/path") is None
 
 
+def test_gh_is_found_outside_the_short_path_of_a_desktop_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(gitflow.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(gitflow.shutil, "which", lambda name: None)
+    gh = tmp_path / ".local" / "bin" / "gh"
+    gh.parent.mkdir(parents=True)
+    gh.write_text("#!/bin/sh\n")
+    gh.chmod(0o755)
+    assert gitflow.find_gh() == str(gh)
+    monkeypatch.setattr(gitflow.shutil, "which", lambda name: "/on/path/gh")
+    assert gitflow.find_gh() == "/on/path/gh"
+
+
 def test_commit_and_push_from_the_header_and_the_pr_page_without_gh(client, tmp_path, monkeypatch):
-    monkeypatch.setattr(gitflow.shutil, "which", lambda name: None if name == "gh" else "/usr/bin/" + name)
+    monkeypatch.setattr(gitflow, "find_gh", lambda: None)
     cwd = client.hub.cwd
     repo(cwd, tmp_path / "remote.git")
     git(cwd, "remote", "set-url", "--push", "origin", str(tmp_path / "remote.git"))
