@@ -579,3 +579,20 @@ def test_the_pages_markdown_reads_as_the_model_writes_it(source, wanted):
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
     out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
     assert wanted in out.stdout, out.stdout
+
+
+def test_foreign_agent_git_plumbing_is_dropped_but_tokens_and_own_settings_stay():
+    env = {"GIT_CONFIG_PARAMETERS": "'credential.https://github.com.helper=copilot'", "GIT_CONFIG_COUNT": "1",
+           "GIT_CONFIG_KEY_0": "credential.interactive", "GIT_CONFIG_VALUE_0": "never",
+           "GIT_EXEC_PATH": "/x/libexec/git-core", "COPILOT_TRAMPOLINE_PORT": "54108", "AI_AGENT": "copilot",
+           "GH_TOKEN": "t", "GIT_SSH_COMMAND": "ssh -i k", "PATH": "/usr/bin", "COPILOT_GITHUB_TOKEN": "c"}
+    assert shellenv.drop_foreign_agent_env(env) == {
+        "GH_TOKEN": "t", "GIT_SSH_COMMAND": "ssh -i k", "PATH": "/usr/bin", "COPILOT_GITHUB_TOKEN": "c"}
+
+
+def test_cli_start_drops_foreign_agent_git_plumbing_for_every_session(monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'credential.https://github.com.helper=copilot'")
+    monkeypatch.setenv("COPILOT_TRAMPOLINE_PORT", "54108")
+    with pytest.raises(SystemExit):
+        cli.main(["--version"])
+    assert "GIT_CONFIG_PARAMETERS" not in os.environ and "COPILOT_TRAMPOLINE_PORT" not in os.environ
