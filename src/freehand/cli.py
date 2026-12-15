@@ -1203,6 +1203,10 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    from .runtime import shellenv
+    clean = shellenv.drop_foreign_agent_env(dict(os.environ))
+    for key in set(os.environ) - set(clean):
+        del os.environ[key]
     parser = argparse.ArgumentParser(prog="freehand", description="An agent harness that leaves the decisions to the model. "
                                      "Run without a command for an interactive session in the current directory.")
     parser.add_argument("--version", action="version", version=f"freehand {__version__}")

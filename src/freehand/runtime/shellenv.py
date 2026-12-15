@@ -11,6 +11,17 @@ from typing import Any
 CORE_ENV = {"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "USER", "TZ",
             "FREEHAND_HOME", "FREEHAND_SESSION"}
 DEFAULT_ENV_EXCLUDES = ("*KEY*", "*SECRET*", "*TOKEN*")
+# Another agent app (such as the GitHub Copilot app) points git at its own credential helper, bundled git and local
+# service through these. Inherited by Freehand, e.g. when started from that app's terminal, they break `git push` in
+# every session as soon as that app quits; the person's own git config and login shell are what Freehand should use.
+FOREIGN_AGENT_ENV = ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_*", "GIT_CONFIG_VALUE_*",
+                     "GIT_CONFIG_SYSTEM", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR", "COPILOT_TRAMPOLINE_*",
+                     "COPILOT_AGENT_SESSION_ID", "AI_AGENT")
+
+
+def drop_foreign_agent_env(env: dict[str, str]) -> dict[str, str]:
+    """`env` without the git and session plumbing of another agent app that started this process."""
+    return {k: v for k, v in env.items() if not any(fnmatch.fnmatchcase(k, p) for p in FOREIGN_AGENT_ENV)}
 
 
 def filter_env(env: dict[str, str], env_policy: dict[str, Any] | None = None) -> dict[str, str]:
