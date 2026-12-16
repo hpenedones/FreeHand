@@ -1355,7 +1355,9 @@ function userNode(ev) {
   const node = el("div", "you" + (ev.queued ? " queued" : "") + (sender ? " from-session" : ""));
   if (sender) {
     peerColor(node, sender.session);
-    node.append(senderTag(sender.session));
+    const tag = senderTag(sender.session);
+    if (view.clock) tag.append(el("span", "sender-note", `sent a message · ${clockTime(view.clock)}`));
+    node.append(tag);
   }
   else if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
   const message = splitMessageFiles(sender ? sender.text : ev.text);
@@ -1996,8 +1998,6 @@ function showEvent(ev) {
       view.sent.push(ev.text);
       const mine = add(userNode(ev));
       mine.dataset.at = view.clock;
-      mine.querySelector(".tag.sender")?.append(el("span", "sender-note",
-        `sent a message · ${clockTime(view.clock)}`));
       if (!view.replaying) {                          // just sent: it settles into place; history is simply there
         mine.classList.add("fresh");
         setTimeout(() => mine.classList.remove("fresh"), 400);
