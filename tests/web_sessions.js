@@ -90,6 +90,7 @@ const cases = {
     const context = vm.createContext({
       localStorage: { getItem() { return null; }, setItem() {} },
       view: { session: null }, document: { hidden: false },
+      guard: (fn) => fn,                           // the PR helpers in the slice wrap their actions on load
       drafts: { draft: "unfinished", working2: "next turn", fresh: "follow up", spaces: "   " },
       draftImages: { image: [{}] }, draftFiles: { file: [{}] },
     });
@@ -121,6 +122,7 @@ const cases = {
     const context = vm.createContext({
       localStorage: { getItem() { return null; }, setItem() {} },
       view: { session: null }, document: { hidden: false },
+      guard: (fn) => fn,                           // the PR helpers in the slice wrap their actions on load
       drafts: {}, draftImages: {}, draftFiles: {},
     });
     vm.runInContext(app.slice(app.indexOf("const SHOWN ="), app.indexOf("function sessionRow(")), context);
