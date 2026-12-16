@@ -414,7 +414,8 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
   border-radius: 4px 12px 12px 4px; color: var(--muted); margin-right: 15%; }
 .you.from-session .tag { color: var(--violet); margin-bottom: 4px; }
 .you.from-session { cursor: pointer; margin-top: 12px; margin-bottom: 14px; padding: 6px 12px; }
-.you.from-session:not(.open) > .text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.you.from-session:not(.open) > .text { display: block; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
 .you.from-session:not(.open) > :is(.pics, .sent-files) { display: none; }
 .you .tag { display: block; font-size: 12px; color: var(--faint); }
 .note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
