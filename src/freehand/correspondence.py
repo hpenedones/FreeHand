@@ -15,6 +15,12 @@ SIGNATURE = re.compile(r"\s*\[Message from Freehand session ([^\s\].]+)\. To rep
 SESSION_ID = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{6}\b")
 
 
+def sign(text: str, sender: str) -> str:
+    """*text* as the sessions skill's `child.py send` signs it, so it is labelled and listed as from *sender*."""
+    return (f"{text}\n\n[Message from Freehand session {sender}. To reply: "
+            f"~/.freehand/skills/sessions/child.py send {sender} \"...\"]")
+
+
 def signed(text: str) -> tuple[str | None, str]:
     """The sending session's ID (None when a person wrote it) and the message without its signature."""
     m = SIGNATURE.search(text)

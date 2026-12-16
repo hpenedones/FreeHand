@@ -1546,6 +1546,10 @@ def test_start_review_child_session_with_custom_model_and_connection(project, mo
     assert res["kind"] == "review"
     assert res["parent_id"] == parent_id
     assert res["model"] == "claude-sonnet-4-5"
+    # Signed like any message between sessions, so the web interface shows it as one from the parent.
+    from freehand import correspondence
+    assert sent[-1][0] == res["id"]
+    assert correspondence.signed(sent[-1][1])[0] == parent_id
 
     child_dir = fh_session.sessions_dir() / res["id"]
     info = fh_session.info(child_dir)

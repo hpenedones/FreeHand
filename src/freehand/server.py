@@ -605,7 +605,7 @@ class Hub:
                 "Do not modify files, commit, or post comments on GitHub unless asked."
                 + parent_note
             )
-            c.send(prompt, mode="queue")
+            c.send(correspondence.sign(prompt, parent) if parent else prompt, mode="queue")
             created_cfg = json.loads((c.dir / "config.json").read_text(encoding="utf-8"))
             return {"id": c.dir.name, "title": title, "kind": "review",
                     "parent_id": parent, "model": str(created_cfg.get("model") or "")}
@@ -644,7 +644,7 @@ class Hub:
             "Do not modify files, commit, or push unless asked."
             + parent_note
         )
-        c.send(prompt, mode="queue")
+        c.send(correspondence.sign(prompt, parent) if parent else prompt, mode="queue")
         created_cfg = json.loads((c.dir / "config.json").read_text(encoding="utf-8"))
         return {"id": c.dir.name, "title": title, "kind": "review",
                 "parent_id": parent, "model": str(created_cfg.get("model") or "")}
