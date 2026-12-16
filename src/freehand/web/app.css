@@ -410,10 +410,12 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you:first-child { margin-top: 10px; }
 .you.queued { border-style: dashed; }
 /* Another session wrote it, not the person: set apart from their own messages, on the other side. */
-.you.from-session { background: transparent; border-color: var(--hair); border-left: 3px solid var(--violet);
+.you.from-session { background: transparent; border-color: var(--hair); border-left: 3px solid var(--peer);
   border-radius: 4px 12px 12px 4px; color: var(--muted); margin-right: 15%; }
-.you.from-session .tag { color: var(--violet); margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; }
+.tag.sender { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); font-weight: 600; }
+.you.from-session .tag.sender { color: var(--ink); margin-bottom: 4px; }
+.tag.sender .sender-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag.sender .peer-badge { width: 20px; height: 20px; font-size: 11px; }
 .you.from-session { cursor: pointer; margin-top: 12px; margin-bottom: 14px; padding: 6px 12px; }
 .you.from-session:not(.open) > .text { display: block; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }

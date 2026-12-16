@@ -530,9 +530,9 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     ui.click(page, "#outbox .session-messages > .link")
     page.wait_for("view.drawer === 'sessions' && !!document.querySelector('#drawer-body .peer')")
     assert page.eval("document.querySelector('.peer-name').textContent") == "Sibling triage"
-    assert page.eval("document.querySelector('.peer-badge').textContent") == "S"
+    assert page.eval("document.querySelector('#drawer-body .peer-badge').textContent") == "S"
     assert page.eval("document.querySelector('.peer-count').textContent") == "1 message"
-    assert page.eval("getComputedStyle(document.querySelector('.peer-badge')).backgroundColor") == \
+    assert page.eval("getComputedStyle(document.querySelector('#drawer-body .peer-badge')).backgroundColor") == \
         page.eval("getComputedStyle(document.querySelector('.peer-msg.in')).borderLeftColor")
     assert page.eval("[...document.querySelectorAll('.peer-msg')].map(n => [n.className, n.textContent])") == [
         ["peer-msg in waiting", "Received, waiting for the modelTriage summary twodiscard"]]
@@ -543,9 +543,14 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     page.wait_for("view.waiting.length === 1")
     assert page.eval("!document.querySelector('#outbox .session-messages')")
     you = "[...log.querySelectorAll('.you.from-session')].at(-1)"
-    assert page.eval(f"{you}.querySelector('.tag').textContent") == f"From session {peer}"
+    assert page.eval(f"{you}.querySelector('.tag').textContent") == f"{peer[0]}From session {peer}"
     page.eval("loadOverview().then(() => true)")
-    assert page.eval(f"{you}.querySelector('.tag').textContent") == "From Sibling triage"
+    assert page.eval(f"{you}.querySelector('.tag').textContent") == "SFrom Sibling triage"
+    page.eval("showCorrespondence().then(() => true)")
+    page.wait_for("!!document.querySelector('#drawer-body .peer-badge')")
+    color = "getComputedStyle(document.querySelector({!r})).backgroundColor"
+    assert page.eval(color.format(".you.from-session .peer-badge")) == page.eval(color.format("#drawer-body .peer-badge"))
+    assert page.eval(f"getComputedStyle({you}).borderLeftColor") == page.eval(color.format("#drawer-body .peer-badge"))
     assert page.eval(f"{you}.querySelector('.text').textContent") == "Triage summary two"
     assert page.eval(f"!{you}.classList.contains('open') && getComputedStyle({you}.querySelector('.text')).whiteSpace")\
         == "nowrap"
