@@ -276,6 +276,54 @@ def validate_advanced(values: dict) -> None:
             require(isinstance(value, str) and len(value) <= 1000, f"Invalid {key}.")
 
 
+HOUR = 3600
+_journal_hours_cache: dict[Path, tuple[tuple[int, int], list[tuple]]] = {}
+
+
+def journal_hours(journal: Path) -> list[tuple]:
+    """(hour start, cost, input tokens, output tokens) for each hour of the journal with a model call, sorted;
+    remembered until the journal changes, because the Usage page reads every session's."""
+    try:
+        st = journal.stat()
+    except OSError:
+        return []
+    stamp = (st.st_size, st.st_mtime_ns)
+    cached = _journal_hours_cache.get(journal)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    by_hour: dict[int, list] = {}
+    with journal.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"cost_usd"' not in line:                # cheap skip: only model calls and keepalives carry a cost
+                continue
+            try:
+                e = json.loads(line)
+                hour = int(e["ts"]) // HOUR * HOUR
+            except (ValueError, KeyError, TypeError):
+                continue
+            if e.get("kind") in ("model_call", "cache_keepalive"):
+                row = by_hour.setdefault(hour, [hour, 0.0, 0, 0])
+                row[1] += e.get("cost_usd") or 0
+                row[2] += e.get("input_tokens") or 0
+                row[3] += e.get("output_tokens") or 0
+    hours = [tuple(by_hour[h]) for h in sorted(by_hour)]
+    _journal_hours_cache[journal] = (stamp, hours)
+    return hours
+
+
+def hourly_spending(path: Path, meta: dict, updated: float) -> list[list]:
+    """[hour start, cost, input tokens, output tokens] for each hour the session called a model, so the Usage page
+    counts money on the day it was spent, not on the day the session was last used. What the journal does not
+    account for (a session older than its journal, say) lands on the hour the session was last used."""
+    hours = [list(h) for h in journal_hours(path / "log" / "journal.jsonl")]
+    cost, inp, out = (float(meta.get("cost_usd") or 0) - sum(h[1] for h in hours),
+                      int(meta.get("input_tokens") or 0) - sum(h[2] for h in hours),
+                      int(meta.get("output_tokens") or 0) - sum(h[3] for h in hours))
+    if cost > 0.005 or inp > 0 or out > 0:
+        hours.append([int(updated) // HOUR * HOUR, max(cost, 0.0), max(inp, 0), max(out, 0)])
+    return [[h[0], round(h[1], 6), h[2], h[3]] for h in hours]
+
+
 def locked(path: Path) -> bool:
     try:
         import fcntl
@@ -378,6 +426,7 @@ class Workbench:
                             # a plan is not billed by the token: its cost is what the same use would cost by key
                             "service": service, "plan": service in ui.PLAN_SERVICES,
                             "input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0),
+                            "spending": hourly_spending(s["path"], meta, s["updated"]),
                             "status": state, "seen": seen.get(s["id"], 0),
                             "summary": str(ended.get("summary") or "") if outcome == state else ""})
                 c = self.hub.controllers.get(s["id"])
