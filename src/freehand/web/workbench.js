@@ -262,8 +262,8 @@
         button(tr("Try again", "重试"), () => open(key)));
     }
   }
-  // A session's spending from `from` until `to`, by the hour it happened: [hour, cost, input, output] each. A row
-  // without hours (an older server) counts whole at the moment it was last used.
+  // A session's spending from `from` until `to`, by the quarter hour it happened: [start, cost, input, output] each.
+  // A row without them (an older server) counts whole at the moment it was last used.
   const spentBetween = (s, from, to = Infinity) =>
     (s.spending || [[s.updated, s.cost || 0, s.input || 0, s.output || 0]]).filter(([t]) => t >= from && t < to);
   // Spending through the period: what was spent each day, on the day it was spent (by month for the year). A shape
@@ -1195,8 +1195,8 @@
       filter.hidden = !services.length;
       body.replaceChildren(filter, limitsBox, result,
         text(data.note, "lede fine-print"),
-        text(tr("A conversation counts in the period it was last used in, whole; this is not an invoice. Not every "
-          + "service reports its quota, and none is made up here.", "会话按最后使用时间整体计入；这不是账单。并非所有服务"
+        text(tr("Spending counts on the day it happened; this is not an invoice. Not every "
+          + "service reports its quota, and none is made up here.", "花费计入发生当天；这不是账单。并非所有服务"
           + "都会报告额度，这里不会编造。"), "lede fine-print"));
       draw();
     },

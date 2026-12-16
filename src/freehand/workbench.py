@@ -276,52 +276,65 @@ def validate_advanced(values: dict) -> None:
             require(isinstance(value, str) and len(value) <= 1000, f"Invalid {key}.")
 
 
-HOUR = 3600
-_journal_hours_cache: dict[Path, tuple[tuple[int, int], list[tuple]]] = {}
+SLOT = 900                      # a quarter hour: every time zone's midnight (+5:30, +5:45...) starts one
+_journal_cache: dict[Path, tuple[tuple[int, int], list[tuple]]] = {}
 
 
-def journal_hours(journal: Path) -> list[tuple]:
-    """(hour start, cost, input tokens, output tokens) for each hour of the journal with a model call, sorted;
-    remembered until the journal changes, because the Usage page reads every session's."""
+def journal_spending(journal: Path) -> list[tuple]:
+    """(slot start, cost, input tokens, output tokens) for each quarter hour of the journal with a model call,
+    sorted; remembered until the journal changes, because the Usage page reads every session's."""
     try:
         st = journal.stat()
-    except OSError:
+        stamp = (st.st_size, st.st_mtime_ns)
+        cached = _journal_cache.get(journal)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        lines = journal.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:                                 # a session deleted meanwhile has spent nothing
         return []
-    stamp = (st.st_size, st.st_mtime_ns)
-    cached = _journal_hours_cache.get(journal)
-    if cached and cached[0] == stamp:
-        return cached[1]
-    by_hour: dict[int, list] = {}
-    with journal.open(encoding="utf-8", errors="replace") as f:
-        for line in f:
-            if '"cost_usd"' not in line:                # cheap skip: only model calls and keepalives carry a cost
+    slots: dict[int, list] = {}
+    for line in lines:
+        if '"cost_usd"' not in line:                # cheap skip: only model calls and keepalives carry a cost
+            continue
+        try:
+            e = json.loads(line)
+            if e.get("kind") not in ("model_call", "cache_keepalive"):
                 continue
-            try:
-                e = json.loads(line)
-                hour = int(e["ts"]) // HOUR * HOUR
-            except (ValueError, KeyError, TypeError):
-                continue
-            if e.get("kind") in ("model_call", "cache_keepalive"):
-                row = by_hour.setdefault(hour, [hour, 0.0, 0, 0])
-                row[1] += e.get("cost_usd") or 0
-                row[2] += e.get("input_tokens") or 0
-                row[3] += e.get("output_tokens") or 0
-    hours = [tuple(by_hour[h]) for h in sorted(by_hour)]
-    _journal_hours_cache[journal] = (stamp, hours)
-    return hours
+            at = int(e["ts"]) // SLOT * SLOT
+            cost, inp, out = float(e.get("cost_usd") or 0), int(e.get("input_tokens") or 0), \
+                int(e.get("output_tokens") or 0)
+        except (ValueError, KeyError, TypeError, AttributeError):   # a line still being written, or damaged
+            continue
+        row = slots.setdefault(at, [at, 0.0, 0, 0])
+        row[1] += cost
+        row[2] += inp
+        row[3] += out
+    found = [tuple(slots[t]) for t in sorted(slots)]
+    _journal_cache[journal] = (stamp, found)
+    return found
 
 
-def hourly_spending(path: Path, meta: dict, updated: float) -> list[list]:
-    """[hour start, cost, input tokens, output tokens] for each hour the session called a model, so the Usage page
-    counts money on the day it was spent, not on the day the session was last used. What the journal does not
-    account for (a session older than its journal, say) lands on the hour the session was last used."""
-    hours = [list(h) for h in journal_hours(path / "log" / "journal.jsonl")]
-    cost, inp, out = (float(meta.get("cost_usd") or 0) - sum(h[1] for h in hours),
-                      int(meta.get("input_tokens") or 0) - sum(h[2] for h in hours),
-                      int(meta.get("output_tokens") or 0) - sum(h[3] for h in hours))
-    if cost > 0.005 or inp > 0 or out > 0:
-        hours.append([int(updated) // HOUR * HOUR, max(cost, 0.0), max(inp, 0), max(out, 0)])
-    return [[h[0], round(h[1], 6), h[2], h[3]] for h in hours]
+def session_spending(path: Path, meta: dict, updated: float) -> list[list]:
+    """[slot start, cost, input tokens, output tokens] for each quarter hour the session called a model, so the
+    Usage page counts money on the day it was spent, not on the day the session was last used. What the journal
+    does not account for (a session older than its journal, say) counts when the session was last used."""
+    slots = {t: [t, c, i, o] for t, c, i, o in journal_spending(path / "log" / "journal.jsonl")}
+    cost, inp, out = (float(meta.get("cost_usd") or 0) - sum(r[1] for r in slots.values()),
+                      int(meta.get("input_tokens") or 0) - sum(r[2] for r in slots.values()),
+                      int(meta.get("output_tokens") or 0) - sum(r[3] for r in slots.values()))
+    if cost > 1e-6 or inp > 0 or out > 0:           # above the rounding of the six decimals costs are kept to
+        last = int(updated) // SLOT * SLOT
+        row = slots.setdefault(last, [last, 0.0, 0, 0])
+        row[1] += max(cost, 0.0)
+        row[2] += max(inp, 0)
+        row[3] += max(out, 0)
+    return [[t, round(c, 6), i, o] for t, c, i, o in (slots[t] for t in sorted(slots))]
+
+
+def forget_journals(kept: set[Path]) -> None:
+    """Drop what is remembered of journals no longer listed, so deleted sessions do not stay in memory."""
+    for journal in [j for j in _journal_cache if j not in kept]:
+        del _journal_cache[journal]
 
 
 def locked(path: Path) -> bool:
@@ -410,7 +423,8 @@ class Workbench:
             from freehand import ui                 # here, not at the top: ui is heavy and imports half the package
             rows = []
             seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
-            for s in self.hub.listed_sessions():
+            listed = self.hub.listed_sessions()
+            for s in listed:
                 row = self.hub.row(s)
                 meta = s.get("meta") or {}
                 row["busy"] = row["busy"] or locked(s["path"])
@@ -426,7 +440,6 @@ class Workbench:
                             # a plan is not billed by the token: its cost is what the same use would cost by key
                             "service": service, "plan": service in ui.PLAN_SERVICES,
                             "input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0),
-                            "spending": hourly_spending(s["path"], meta, s["updated"]),
                             "status": state, "seen": seen.get(s["id"], 0),
                             "summary": str(ended.get("summary") or "") if outcome == state else ""})
                 c = self.hub.controllers.get(s["id"])
@@ -435,7 +448,11 @@ class Workbench:
                     row.update({"since": (c and (c.asked_at or c.elsewhere_since)) or s.get("asked") or s["updated"],
                                 "doing": c.doing if c and c.busy else None,
                                 "steps": live.get("model_calls", 0), "commands": live.get("bash_calls", 0)})
+                if action == "usage":                   # Activity polls tasks every few seconds without it
+                    row["spending"] = session_spending(s["path"], meta, s["updated"])
                 rows.append(row)
+            if action == "usage":
+                forget_journals({s["path"] / "log" / "journal.jsonl" for s in listed})
             return {"items": rows,
               "note": "Local session estimates, not a provider bill or remaining subscription quota."}
         if action == "limits":

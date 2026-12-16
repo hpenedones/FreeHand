@@ -121,12 +121,14 @@ def test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_mone
 def test_usage_page_counts_money_on_the_day_it_was_spent(client, chrome_page):
     sid = wb.create(client)
     start(chrome_page, client, sid)
-    # one session used just now, most of its money spent three days ago and some three weeks ago
+    # one session used just now: its money spent three, ten and twenty-one days ago and today, each at local noon
+    # so that neither midnight nor a change of daylight saving time moves a day
     chrome_page.eval("""(() => {
-      const now = Date.now() / 1000, day = 86400;
-      const items = [{ id: 'a', updated: now - 60, cost: 142, cost_known: true, model: 'claude-opus-5-5',
-        input: 1700, output: 17, spending: [[now - 21 * day, 100, 1000, 10], [now - 3 * day, 40, 600, 6],
-                                            [now - 60, 2, 100, 1]] }];
+      const noon = (ago) => { const d = new Date(); d.setDate(d.getDate() - ago); d.setHours(12, 0, 0, 0);
+        return d / 1000; };
+      const items = [{ id: 'a', updated: Date.now() / 1000 - 60, cost: 163, cost_known: true,
+        model: 'claude-opus-5-5', input: 1700, output: 17, spending: [[noon(21), 100, 1000, 10],
+          [noon(10), 21, 0, 0], [noon(3), 40, 600, 6], [noon(0), 2, 100, 1]] }];
       const real = window.fetch;
       window.fetch = (path, options) => String(path).startsWith('/api/workbench/usage')
         ? Promise.resolve(new Response(JSON.stringify({ items, note: '' }))) : real(path, options);
@@ -134,7 +136,9 @@ def test_usage_page_counts_money_on_the_day_it_was_spent(client, chrome_page):
     chrome_page.eval("void openSettings('usage')")
     chrome_page.wait_for("Boolean(document.querySelector('dialog.settings .usage-chart'))")
     assert chrome_page.eval("document.querySelector('.usage-total b').textContent") == "$42.00"
-    assert chrome_page.eval("document.querySelector('.usage-total .change')") is None   # nothing in the 7 days before
+    # against the $21 of the 7 days before, not against nothing
+    assert chrome_page.eval("document.querySelector('.usage-total .change').textContent") \
+        == "↑ 100% on the 7 days before"
     assert chrome_page.eval("[...document.querySelectorAll('.usage-stat b')].map(b => b.textContent)") \
         == ["1", "$42.00", "700", "7"]
 

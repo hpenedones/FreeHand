@@ -345,31 +345,41 @@ def test_app_inbox_keeps_outcomes_and_usage_is_local(client):
     client.hub.controllers.pop(sid)
     rows = get(client, "tasks")[1]["items"]
     assert rows[0]["id"] == sid and rows[0]["status"] == "error"
+    assert "spending" not in rows[0]            # Activity polls tasks: only the Usage page reads the journals
     usage = get(client, "usage")[1]["items"][0]
     assert usage["id"] == sid and usage["spending"] == []
 
 
-def test_usage_counts_spending_on_the_hour_it_happened(tmp_path):
-    day = 86400
+def test_usage_counts_spending_on_the_quarter_hour_it_happened(tmp_path):
+    day, slot = 86400, workbench.SLOT
+    ist_midnight = (24 - 5.5) * 3600 // 1           # 18:30 UTC
     (tmp_path / "log").mkdir()
     journal = tmp_path / "log" / "journal.jsonl"
     calls = [{"ts": 10 * day + 60, "kind": "model_call", "cost_usd": 1.5, "input_tokens": 100, "output_tokens": 10},
              {"ts": 10 * day + 120, "kind": "cache_keepalive", "cost_usd": 0.5, "input_tokens": 50,
               "output_tokens": 0},
-             {"ts": 12 * day + 7200, "kind": "model_call", "cost_usd": None, "input_tokens": 7, "output_tokens": 1},
-             {"ts": 12 * day + 7300, "kind": "tool_call", "cost_usd": 9}]
-    journal.write_text("\n".join(json.dumps(c) for c in calls) + "\nnot json\n")
+             # 00:05 in a +5:30 time zone: a quarter hour of its own, not the hour that started the day before
+             {"ts": 12 * day + ist_midnight + slot // 3 + 10, "kind": "model_call", "cost_usd": None, "input_tokens": 7,
+              "output_tokens": 1},
+             {"ts": 12 * day + 7300, "kind": "tool_call", "cost_usd": 9},
+             {"ts": 12 * day + 7400, "kind": "model_call", "cost_usd": "x"}]
+    journal.write_text("\n".join(json.dumps(c) for c in calls) + '\n{"ts": 1, "cost_usd": 3, "kind": "model_c')
     meta = {"cost_usd": 2.0, "input_tokens": 157, "output_tokens": 11}
     # an old session used again today keeps its money on the days it was spent
-    assert workbench.hourly_spending(tmp_path, meta, 20 * day) == [[10 * day, 2.0, 150, 10], [12 * day + 7200, 0, 7, 1]]
-    # what the journal does not account for lands on the hour the session was last used
-    more = {"cost_usd": 5.0, "input_tokens": 200, "output_tokens": 11}
-    assert workbench.hourly_spending(tmp_path, more, 20 * day + 99)[-1] == [20 * day, 3.0, 43, 0]
+    assert workbench.session_spending(tmp_path, meta, 20 * day) == [[10 * day, 2.0, 150, 10],
+                                                                    [12 * day + ist_midnight, 0, 7, 1]]
+    # what the journal does not account for counts when the session was last used, merged into that quarter hour
+    more = {"cost_usd": 2.004, "input_tokens": 200, "output_tokens": 11}
+    assert workbench.session_spending(tmp_path, more, 10 * day + 99) == [[10 * day, 2.004, 193, 10],
+                                                                         [12 * day + ist_midnight, 0, 7, 1]]
     # a journal that grew is read again, not served from memory
     with journal.open("a") as f:
-        f.write(json.dumps({"ts": 13 * day, "kind": "model_call", "cost_usd": 3.0, "input_tokens": 43}) + "\n")
-    assert workbench.hourly_spending(tmp_path, more, 20 * day)[-1] == [13 * day, 3.0, 43, 0]
-    assert workbench.hourly_spending(tmp_path / "none", {"cost_usd": 1.0}, 5 * day + 5) == [[5 * day, 1.0, 0, 0]]
+        f.write("\n" + json.dumps({"ts": 13 * day, "kind": "model_call", "cost_usd": 0.004, "input_tokens": 43}))
+    assert workbench.session_spending(tmp_path, more, 20 * day)[-1] == [13 * day, 0.004, 43, 0]
+    # a session without a journal, however little it spent
+    assert workbench.session_spending(tmp_path / "none", {"cost_usd": 0.002}, 5 * day + 5) == [[5 * day, 0.002, 0, 0]]
+    workbench.forget_journals(set())
+    assert not workbench._journal_cache
 
 
 def test_active_terminal_keeps_its_session_and_workspace(client, tmp_path):
