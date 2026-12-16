@@ -413,7 +413,7 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you.from-session { background: transparent; border-color: var(--hair); border-left: 3px solid var(--peer);
   border-radius: 4px 12px 12px 4px; color: var(--muted); margin-right: 15%; }
 .tag.sender { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); font-weight: 600; }
-.you.from-session .tag.sender { color: var(--ink); margin-bottom: 4px; }
+.you.from-session .tag.sender { display: flex; color: var(--ink); margin-bottom: 4px; }
 .tag.sender .sender-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag.sender .peer-badge { width: 20px; height: 20px; font-size: 11px; }
 .you.from-session { cursor: pointer; margin-top: 12px; margin-bottom: 14px; padding: 6px 12px; }
@@ -1889,7 +1889,7 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #outbox .session-messages { display: flex; align-items: flex-start; gap: 12px; color: var(--muted); line-height: 20px; }
 #outbox .session-list { display: flex; flex-direction: column; padding-left: 18px; }
 #outbox .session-messages > details[open] > summary { position: static; width: auto; display: grid; }
-#outbox .queue-body > .tag { display: block; color: var(--muted); margin-bottom: 4px; }
+#outbox .queue-body > .tag.sender { display: flex; margin-bottom: 4px; }
 #outbox .pics img { height: 64px; }
 
 /* Connection explanations need a full line on a phone, not a narrow column beside a fixed-width input. */

@@ -546,6 +546,9 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     assert page.eval(f"{you}.querySelector('.tag').textContent") == f"{peer[0]}From session {peer}"
     page.eval("loadOverview().then(() => true)")
     assert page.eval(f"{you}.querySelector('.tag').textContent") == "SFrom Sibling triage"
+    # The badge sits on the same line as the sender's name, as in the Sessions panel.
+    middle = "(r => r.top + r.height / 2)({}.querySelector({!r}).getBoundingClientRect())"
+    assert abs(page.eval(middle.format(you, ".peer-badge")) - page.eval(middle.format(you, ".sender-name"))) <= 1
     page.eval("showCorrespondence().then(() => true)")
     page.wait_for("!!document.querySelector('#drawer-body .peer-badge')")
     color = "getComputedStyle(document.querySelector({!r})).backgroundColor"
