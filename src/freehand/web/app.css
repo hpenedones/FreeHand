@@ -416,6 +416,7 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you.from-session .tag.sender { display: flex; color: var(--ink); margin-bottom: 4px; }
 .tag.sender .sender-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag.sender .peer-badge { width: 20px; height: 20px; font-size: 11px; }
+.tag.sender .sender-note { flex-shrink: 0; font-weight: 400; color: var(--faint); }
 .you.from-session { cursor: pointer; margin-top: 12px; margin-bottom: 14px; padding: 6px 12px; }
 .you.from-session:not(.open) > .text { display: block; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }

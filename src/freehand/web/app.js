@@ -1345,7 +1345,8 @@ function senderTag(id) {
 }
 function drawSenderTag(tag) {
   const id = tag.dataset.session, title = senderTitle(id);
-  tag.replaceChildren(peerBadge(id, title), el("span", "sender-name", `From ${title || "session " + id}`));
+  const note = tag.querySelector(".sender-note");
+  tag.replaceChildren(peerBadge(id, title), el("span", "sender-name", title || `Session ${id}`), ...note ? [note] : []);
 }
 // The server supplies this text for the model when only images were sent.
 const IMAGE_ONLY_TEXT = "(see the image)";
@@ -1988,6 +1989,8 @@ function showEvent(ev) {
       view.sent.push(ev.text);
       const mine = add(userNode(ev));
       mine.dataset.at = view.clock;
+      mine.querySelector(".tag.sender")?.append(el("span", "sender-note",
+        `received from another session · ${clockTime(view.clock)}`));
       if (!view.replaying) {                          // just sent: it settles into place; history is simply there
         mine.classList.add("fresh");
         setTimeout(() => mine.classList.remove("fresh"), 400);

@@ -543,16 +543,19 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     page.wait_for("view.waiting.length === 1")
     assert page.eval("!document.querySelector('#outbox .session-messages')")
     you = "[...log.querySelectorAll('.you.from-session')].at(-1)"
-    assert page.eval(f"{you}.querySelector('.tag').textContent") == f"{peer[0]}From session {peer}"
+    note = page.eval(f"{you}.querySelector('.sender-note').textContent")
+    assert note.startswith("received from another session · ")
+    assert page.eval(f"{you}.querySelector('.tag').textContent") == f"{peer[0]}Session {peer}{note}"
     page.eval("loadOverview().then(() => true)")
-    assert page.eval(f"{you}.querySelector('.tag').textContent") == "SFrom Sibling triage"
+    assert page.eval(f"{you}.querySelector('.tag').textContent") == f"SSibling triage{note}"
     # The badge sits on the same line as the sender's name, as in the Sessions panel.
     middle = "(r => r.top + r.height / 2)({}.querySelector({!r}).getBoundingClientRect())"
     assert abs(page.eval(middle.format(you, ".peer-badge")) - page.eval(middle.format(you, ".sender-name"))) <= 1
     page.eval("showCorrespondence().then(() => true)")
     page.wait_for("!!document.querySelector('#drawer-body .peer-badge')")
     color = "getComputedStyle(document.querySelector({!r})).backgroundColor"
-    assert page.eval(color.format(".you.from-session .peer-badge")) == page.eval(color.format("#drawer-body .peer-badge"))
+    panel_color = page.eval(color.format("#drawer-body .peer-badge"))
+    assert page.eval(color.format(".you.from-session .peer-badge")) == panel_color
     assert page.eval(f"getComputedStyle({you}).borderLeftColor") == page.eval(color.format("#drawer-body .peer-badge"))
     assert page.eval(f"{you}.querySelector('.text').textContent") == "Triage summary two"
     assert page.eval(f"!{you}.classList.contains('open') && getComputedStyle({you}.querySelector('.text')).whiteSpace")\
