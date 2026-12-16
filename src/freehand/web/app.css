@@ -1875,6 +1875,10 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #outbox .queue-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 #outbox .queue-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding-left: 18px; }
 #outbox .link { flex-shrink: 0; }
+#outbox .session-messages > summary { color: var(--muted); }
+#outbox .session-list { display: flex; flex-direction: column; padding-left: 18px; }
+#outbox .session-messages[open] > summary { position: static; width: auto; display: grid; }
+#outbox .queue-body > .tag { display: block; color: var(--muted); margin-bottom: 4px; }
 #outbox .pics img { height: 64px; }
 
 /* Connection explanations need a full line on a phone, not a narrow column beside a fixed-width input. */

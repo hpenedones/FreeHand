@@ -1311,12 +1311,20 @@ function sentFileList(files, remove) {
   }
   return list;
 }
+// The sessions skill signs what one session sends another; the person did not write it, so it is labelled as such.
+const SESSION_SIGNATURE = /\s*\[Message from Freehand session ([^\s\].]+)\. To reply:[^\]]*\]\s*$/;
+function fromSession(text) {
+  const m = String(text || "").match(SESSION_SIGNATURE);
+  return m ? { session: m[1], text: String(text).slice(0, m.index) } : null;
+}
 // The server supplies this text for the model when only images were sent.
 const IMAGE_ONLY_TEXT = "(see the image)";
 function userNode(ev) {
-  const node = el("div", "you" + (ev.queued ? " queued" : ""));
-  if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
-  const message = splitMessageFiles(ev.text);
+  const sender = fromSession(ev.text);
+  const node = el("div", "you" + (ev.queued ? " queued" : "") + (sender ? " from-session" : ""));
+  if (sender) node.append(el("span", "tag", `From session ${sender.session}`));
+  else if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
+  const message = splitMessageFiles(sender ? sender.text : ev.text);
   const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
   if (message.files.length || hasImages) node.classList.add("has-attachments");
   if (ev.pics && ev.pics.length) {
@@ -5571,11 +5579,32 @@ async function attachStored(names) {
   }
 }
 
+// Replies from other sessions can arrive by the dozen while a coordinating turn runs: one folded row holds them.
+let sessionGroup = null;
+function sessionGroupNode() {
+  if (sessionGroup) return sessionGroup;
+  sessionGroup = el("details", "session-messages");
+  sessionGroup.append(el("summary"), el("div", "session-list"));
+  return sessionGroup;
+}
+function placeChildren(parent, nodes) {
+  for (const node of [...parent.children]) if (!nodes.includes(node)) node.remove();
+  nodes.forEach((node, i) => { if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] || null); });
+}
 function syncOutbox() {
   const box = $("outbox");
+  const own = view.waiting.filter((n) => !n.classList.contains("from-session"));
+  const others = view.waiting.filter((n) => n.classList.contains("from-session"));
   // Keep focused controls and expanded details attached across routine state refreshes.
-  for (const node of [...box.children]) if (!view.waiting.includes(node)) node.remove();
-  view.waiting.forEach((node, i) => { if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null); });
+  if (others.length) {
+    const group = sessionGroupNode();
+    group.querySelector("summary").textContent =
+      `${cap(plural(others.length, "message"))} from other sessions, waiting for the model`;
+    placeChildren(group.querySelector(".session-list"), others);
+    placeChildren(box, [...own, group]);
+  } else {
+    placeChildren(box, own);
+  }
   box.hidden = !view.waiting.length;
 }
 
@@ -5599,13 +5628,14 @@ function removeWaiting(ev) {
 
 function waitingNode(entry) {
   const sid = view.session;
-  const node = el("div", "note queued");
+  const sender = fromSession(entry.text);
+  const node = el("div", "note queued" + (sender ? " from-session" : ""));
   node.dataset.text = entry.text;
   node.dataset.mode = entry.mode || "";
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
-  const message = splitMessageFiles(entry.text);
+  const message = splitMessageFiles(sender ? sender.text : entry.text);
   const preview = message.text.split("\n")[0]
     || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
   summary.append(el("span", "queue-preview", preview));
@@ -5628,6 +5658,11 @@ function waitingNode(entry) {
     body.append(pics);
   }
   details.append(body);
+  if (sender) {
+    body.prepend(el("span", "tag", `From session ${sender.session}`));
+    node.append(details, discardButton(entry));
+    return node;
+  }
   const back = el("button", "link", "take back");
   back.type = "button";
   back.title = "Back into the input, before the model reads it";
@@ -5669,6 +5704,22 @@ function waitingNode(entry) {
   }));
   node.append(details, back);
   return node;
+}
+
+function discardButton(entry) {
+  const sid = view.session;
+  const button = el("button", "link", "discard");
+  button.type = "button";
+  button.title = "Drop this message before the model reads it";
+  button.addEventListener("click", guard(async () => {
+    button.disabled = true;
+    try {
+      const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
+      if (view.session !== sid) return;
+      if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
+    } finally { button.disabled = false; }
+  }));
+  return button;
 }
 
 function syncWaiting(state) {
