@@ -549,6 +549,8 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     assert page.eval(f"{group}.querySelector('.queue-preview').textContent") == "Triage summary one"
     assert page.eval("$('outbox').children[0].querySelector('.link').textContent") == "take back"
     ui.click(page, "#outbox .session-messages summary")
+    # The open group must not hide the previews of the messages folded inside it.
+    assert page.eval(f"{group}.querySelector('.queue-preview').checkVisibility()")
     ui.click(page, "#outbox .session-messages .from-session .link")
     page.wait_for("view.waiting.length === 2")
     assert page.eval("input.value") == ""
