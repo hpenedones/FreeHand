@@ -246,14 +246,20 @@ dialog.stacked { z-index: 2; }
 .preview-stage:has(> .panel-empty) + .preview-problem:not(:empty) { color: var(--red); }
 
 /* ---- messages exchanged with other sessions ---- */
-.peer { padding: 14px 16px; border-bottom: 1px solid var(--hair); display: flex; flex-direction: column; gap: 10px; }
-.peer-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+/* One card per session, in a color of its own, so separate threads never read as one conversation. */
+.peer { margin: 12px; border: 1px solid var(--hair); border-top: 3px solid var(--peer); border-radius: 12px;
+  overflow: hidden; }
+.peer-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 14px;
+  background: var(--side); border-bottom: 1px solid var(--hair); }
+.peer-badge { display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--peer); color: #fff; font-size: 13px; font-weight: 600; }
 .peer-name { font-weight: 600; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
-.peer-id { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--faint); flex-shrink: 0; }
+.peer-count { margin-left: auto; font-size: 12px; color: var(--faint); flex-shrink: 0; }
 .peer-busy { font-size: 12px; color: var(--ok); flex-shrink: 0; }
+.peer-thread { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
 .peer-msg { max-width: 88%; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 12px; font-size: 13.5px; }
-.peer-msg.in { align-self: flex-start; border-left: 3px solid var(--violet); border-radius: 4px 12px 12px 4px; }
+.peer-msg.in { align-self: flex-start; border-left: 3px solid var(--peer); border-radius: 4px 12px 12px 4px; }
 .peer-msg.out { align-self: flex-end; background: var(--side); }
 .peer-msg.waiting { border-style: dashed; }
 .peer-meta { font-size: 11.5px; color: var(--faint); margin-bottom: 2px; }

@@ -530,6 +530,10 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     ui.click(page, "#outbox .session-messages > .link")
     page.wait_for("view.drawer === 'sessions' && !!document.querySelector('#drawer-body .peer')")
     assert page.eval("document.querySelector('.peer-name').textContent") == "Sibling triage"
+    assert page.eval("document.querySelector('.peer-badge').textContent") == "S"
+    assert page.eval("document.querySelector('.peer-count').textContent") == "1 message"
+    assert page.eval("getComputedStyle(document.querySelector('.peer-badge')).backgroundColor") == \
+        page.eval("getComputedStyle(document.querySelector('.peer-msg.in')).borderLeftColor")
     assert page.eval("[...document.querySelectorAll('.peer-msg')].map(n => [n.className, n.textContent])") == [
         ["peer-msg in waiting", "Received, waiting for the modelTriage summary twodiscard"]]
     assert page.eval("document.querySelector('.drawer-tabs [aria-current=true]').textContent") == "Sessions"

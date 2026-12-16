@@ -6657,17 +6657,28 @@ async function showCorrespondence() {
   openDrawer("sessions", "Sessions", [], body);
   $("drawer-body").scrollTop = scroll;
 }
+// A color of its own for each session, the same every time, so threads read apart at a glance.
+function peerHue(id) {
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return h;
+}
 function correspondenceNode(c, opened) {
   const box = el("section", "peer");
+  box.style.setProperty("--peer", `hsl(${peerHue(c.id)} 60% 58%)`);
   const head = el("header", "peer-head");
+  const badge = el("span", "peer-badge", (c.title || c.id).trim().charAt(0).toUpperCase());
+  badge.setAttribute("aria-hidden", "true");
   const name = el("button", "link peer-name", c.title || c.id);
   name.type = "button";
-  name.title = "Open this session";
+  name.title = `Open this session (${c.id})`;
   name.addEventListener("click", () => guard(openSession)(c.id));
-  head.append(name);
+  head.append(badge, name);
   if (c.busy) head.append(el("span", "peer-busy", "working"));
-  head.append(el("span", "peer-id", c.id));
+  head.append(el("span", "peer-count", plural(c.messages.length, "message")));
   box.append(head);
+  const thread = el("div", "peer-thread");
+  box.append(thread);
   c.messages.forEach((m, i) => {
     const node = el("div", `peer-msg ${m.dir}` + (m.waiting ? " waiting" : ""));
     node.dataset.key = `${c.id}:${i}`;
@@ -6684,7 +6695,7 @@ function correspondenceNode(c, opened) {
       const full = view.waiting.find((n) => n.dataset.id === m.queue_id)?.dataset.text || m.text;
       node.append(discardButton({ text: full, id: m.queue_id }));
     }
-    box.append(node);
+    thread.append(node);
   });
   return box;
 }
