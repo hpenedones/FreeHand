@@ -412,7 +412,8 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 /* Another session wrote it, not the person: set apart from their own messages, on the other side. */
 .you.from-session { background: transparent; border-color: var(--hair); border-left: 3px solid var(--violet);
   border-radius: 4px 12px 12px 4px; color: var(--muted); margin-right: 15%; }
-.you.from-session .tag { color: var(--violet); margin-bottom: 4px; }
+.you.from-session .tag { color: var(--violet); margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
 .you.from-session { cursor: pointer; margin-top: 12px; margin-bottom: 14px; padding: 6px 12px; }
 .you.from-session:not(.open) > .text { display: block; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
