@@ -893,6 +893,32 @@ def test_a_session_is_listed_under_its_first_line_while_its_first_turn_runs(proj
         srv.close()
 
 
+def test_a_session_opened_before_its_turn_journals_the_message_still_shows_it(project, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    block = session.context_block
+
+    def slow_context(*args, **kwargs):
+        entered.set()
+        release.wait(10)
+        return block(*args, **kwargs)
+    monkeypatch.setattr(session, "context_block", slow_context)
+    srv = FakeResponses([[say("Done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        project.request(f"/api/sessions/{sid}/message", {"text": "Review this"})
+        assert entered.wait(10)
+        shown = project.request(f"/api/sessions/{sid}")[1]["history"]
+        assert [(e["type"], e["text"], e["n"]) for e in shown] == [("user", "Review this", 0)]
+    finally:
+        release.set()
+        wait_until(lambda: not project.request(f"/api/sessions/{sid}")[1]["state"]["busy"], what="the turn")
+        srv.close()
+    shown = project.request(f"/api/sessions/{sid}")[1]["history"]
+    assert [e["text"] for e in shown if e["type"] == "user"] == ["Review this"]       # once, from the journal
+
+
 def test_a_name_is_cleaned_of_what_models_wrap_it_in():
     assert session.clean_title('"Fixing the login bug."\nmore') == "Fixing the login bug"
     assert session.clean_title("**Title: 修复登录问题。**") == "修复登录问题"

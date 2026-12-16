@@ -253,6 +253,9 @@ class Controller:
         self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
         self.deferred: list[tuple[str, list[tuple[str, bytes]]]] = []
+        # The running turn's message: the turn journals it only after building its context, and a page opened before
+        # that would otherwise show the turn working on nothing.
+        self.starting: dict[str, Any] | None = None
         self.shell_proc: list[Any] | None = None       # the `!command` running, for Esc to stop
         self.shell_cancel: threading.Event | None = None
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
@@ -589,7 +592,8 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(self.asked())})
+        self.starting = {"type": "user", "text": text, "images": len(images or []), "n": len(self.asked())}
+        self.emit(dict(self.starting))
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -640,6 +644,14 @@ class Controller:
         if title:
             self.emit({"type": "title", "title": title})
 
+    def shown_history(self) -> list[dict[str, Any]]:
+        """history(), with the running turn's message until the turn has journaled it."""
+        out = history(self.dir)
+        starting = self.starting
+        if starting is not None and sum("n" in e for e in out) <= starting["n"]:
+            out.append(dict(starting))
+        return out
+
     def asked(self) -> list[dict[str, Any]]:
         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
@@ -662,9 +674,10 @@ class Controller:
                         parts = [p for p in parts if p]
                     if message:
                         entry = self.forget_waiting(message, mode)
-                        self.emit({"type": "user", "text": message, "images": len(images),
-                                   "queue_id": entry.get("id") if entry else None,
-                                   "pics": [p["image_url"] for p in parts], "n": len(self.asked())})
+                        self.starting = {"type": "user", "text": message, "images": len(images),
+                                         "queue_id": entry.get("id") if entry else None,
+                                         "pics": [p["image_url"] for p in parts], "n": len(self.asked())}
+                        self.emit(dict(self.starting))
                     else:
                         break
         finally:
@@ -674,6 +687,7 @@ class Controller:
                 self.mine()
                 self.busy = False
                 self.stopping = False
+                self.starting = None
                 if self.deferred:
                     # A failed turn must not silently discard the follow-ups it never started.
                     self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],
