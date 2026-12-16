@@ -1317,12 +1317,23 @@ function fromSession(text) {
   const m = String(text || "").match(SESSION_SIGNATURE);
   return m ? { session: m[1], text: String(text).slice(0, m.index) } : null;
 }
+// The sender's title as the sidebar knows it; its ID until the list has loaded, or when it is not listed.
+function senderLabel(id) {
+  const s = view.overview && sessionGroups(view.overview).flatMap((p) => p.sessions || []).find((x) => x.id === id);
+  return `From ${s?.title || "session " + id}`;
+}
+function senderTag(id) {
+  const tag = el("span", "tag sender", senderLabel(id));
+  tag.dataset.session = id;
+  tag.title = `Session ${id}`;
+  return tag;
+}
 // The server supplies this text for the model when only images were sent.
 const IMAGE_ONLY_TEXT = "(see the image)";
 function userNode(ev) {
   const sender = fromSession(ev.text);
   const node = el("div", "you" + (ev.queued ? " queued" : "") + (sender ? " from-session" : ""));
-  if (sender) node.append(el("span", "tag", `From session ${sender.session}`));
+  if (sender) node.append(senderTag(sender.session));
   else if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
   const message = splitMessageFiles(sender ? sender.text : ev.text);
   const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
@@ -3206,6 +3217,7 @@ async function loadOverview(cwd, current = () => true) {
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
   view.overview = data;
+  for (const tag of document.querySelectorAll(".tag.sender")) tag.textContent = senderLabel(tag.dataset.session);
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
     delete view.next.models_scope;
@@ -5674,7 +5686,7 @@ function waitingNode(entry) {
   }
   details.append(body);
   if (sender) {
-    body.prepend(el("span", "tag", `From session ${sender.session}`));
+    body.prepend(senderTag(sender.session));
     node.append(details, discardButton(entry));
     return node;
   }

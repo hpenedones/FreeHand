@@ -505,6 +505,8 @@ def signed(text, sid="20261215-122257-a1dad8"):
 def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(page, queued_session, tmp_path):
     peer = session.create(tmp_path, interactive=True).name
     session.set_title(session.sessions_dir() / peer, "Sibling triage")
+    # The sidebar lists only sessions someone has written in, as every session that sends messages has been.
+    (session.sessions_dir() / peer / "messages.json").write_text(json.dumps([{"time": 1, "text": "triage"}]))
     queue_text(page, "My own follow-up")
     page.eval(f"input.value={json.dumps(signed('Triage summary one', peer))}; send('queue').then(() => true)")
     page.eval(f"input.value={json.dumps(signed('Triage summary two', peer))}; send('queue').then(() => true)")
@@ -531,13 +533,15 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     assert page.eval("[...document.querySelectorAll('.peer-msg')].map(n => [n.className, n.textContent])") == [
         ["peer-msg in waiting", "Received, waiting for the modelTriage summary twodiscard"]]
     assert page.eval("document.querySelector('.drawer-tabs [aria-current=true]').textContent") == "Sessions"
-    page.eval("window.sessionRow = view.waiting[1]")
+    page.eval("window.peerRow = view.waiting[1]")
     page.eval(f"show({{type:'user', text:{json.dumps(signed('Triage summary two', peer))}, queued:true, "
-              f"queue_id:sessionRow.dataset.id}})")
+              f"queue_id:peerRow.dataset.id}})")
     page.wait_for("view.waiting.length === 1")
     assert page.eval("!document.querySelector('#outbox .session-messages')")
     you = "[...log.querySelectorAll('.you.from-session')].at(-1)"
     assert page.eval(f"{you}.querySelector('.tag').textContent") == f"From session {peer}"
+    page.eval("loadOverview().then(() => true)")
+    assert page.eval(f"{you}.querySelector('.tag').textContent") == "From Sibling triage"
     assert page.eval(f"{you}.querySelector('.text').textContent") == "Triage summary two"
     assert page.eval(f"!{you}.classList.contains('open') && getComputedStyle({you}.querySelector('.text')).whiteSpace")\
         == "nowrap"
