@@ -1887,7 +1887,7 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   color: var(--faint); }
 #outbox details[open] > summary { position: absolute; top: 0; left: 0; width: 12px; display: block; }
 #outbox details[open] > summary::before { display: block; transform: rotate(90deg); }
-#outbox details[open] .queue-preview { display: none; }
+#outbox details[open] > summary > .queue-preview { display: none; }
 #outbox .queue-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 #outbox .queue-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding-left: 18px; }
 #outbox .link { flex-shrink: 0; }
