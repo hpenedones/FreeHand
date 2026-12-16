@@ -420,7 +420,11 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you.from-session { cursor: pointer; margin-top: 12px; margin-bottom: 14px; padding: 6px 12px; }
 .you.from-session:not(.open) > .text { display: block; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
-.you.from-session:not(.open) > :is(.pics, .sent-files) { display: none; }
+.you.from-session:not(.open) > :is(.pics, .sent-files, .sender-body) { display: none; }
+.you.from-session.open > .text { display: none; }
+.you.from-session > .sender-body { white-space: normal; color: var(--ink); }
+.you.from-session > .sender-body > :first-child { margin-top: 0; }
+.you.from-session > .sender-body > :last-child { margin-bottom: 0; }
 .you .tag { display: block; font-size: 12px; color: var(--faint); }
 .note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .you .pics img, .note.queued .pics img { height: 84px; max-width: min(240px, 100%); object-fit: cover;

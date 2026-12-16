@@ -1384,6 +1384,13 @@ function userNode(ev) {
   if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
     node.append(el("span", "text", message.text));
   }
+  if (sender && message.text) {
+    // Sessions write Markdown to each other: opened, it reads as a reply does; folded, as one plain line.
+    const body = sayNode(message.text, "say sender-body");
+    const first = [...body.children].map((n) => n.textContent.trim()).find(Boolean);
+    if (first) node.querySelector(":scope > .text").textContent = first.split("\n")[0];
+    node.append(body);
+  }
   if (sender) {
     // Folded to its first line: a coordinating session can get dozens of these between the person's own messages.
     node.title = "Click to show all or less";
@@ -1990,7 +1997,7 @@ function showEvent(ev) {
       const mine = add(userNode(ev));
       mine.dataset.at = view.clock;
       mine.querySelector(".tag.sender")?.append(el("span", "sender-note",
-        `received from another session · ${clockTime(view.clock)}`));
+        `sent a message · ${clockTime(view.clock)}`));
       if (!view.replaying) {                          // just sent: it settles into place; history is simply there
         mine.classList.add("fresh");
         setTimeout(() => mine.classList.remove("fresh"), 400);

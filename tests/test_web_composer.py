@@ -509,7 +509,7 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     (session.sessions_dir() / peer / "messages.json").write_text(json.dumps([{"time": 1, "text": "triage"}]))
     queue_text(page, "My own follow-up")
     page.eval(f"input.value={json.dumps(signed('Triage summary one', peer))}; send('queue').then(() => true)")
-    page.eval(f"input.value={json.dumps(signed('Triage summary two', peer))}; send('queue').then(() => true)")
+    page.eval(f"input.value={json.dumps(signed('Triage summary **two**', peer))}; send('queue').then(() => true)")
     page.wait_for("view.waiting.length === 3")
     assert page.eval("[...$('outbox').children].map(n => n.className)") == ["note queued", "session-messages"]
     group = "document.querySelector('#outbox .session-messages')"
@@ -524,7 +524,7 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     page.wait_for("view.waiting.length === 2")
     assert page.eval("input.value") == ""
     assert [e["text"] for e in queued_session.state()["queued_messages"]] == \
-        ["My own follow-up", signed("Triage summary two", peer)]
+        ["My own follow-up", signed("Triage summary **two**", peer)]
     assert page.eval(f"{group}.querySelector('details').open && {group}.querySelector('summary').textContent") == \
         "1 message from other sessions, waiting for the model"
     ui.click(page, "#outbox .session-messages > .link")
@@ -538,13 +538,13 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
         ["peer-msg in waiting", "Received, waiting for the modelTriage summary twodiscard"]]
     assert page.eval("document.querySelector('.drawer-tabs [aria-current=true]').textContent") == "Sessions"
     page.eval("window.peerRow = view.waiting[1]")
-    page.eval(f"show({{type:'user', text:{json.dumps(signed('Triage summary two', peer))}, queued:true, "
+    page.eval(f"show({{type:'user', text:{json.dumps(signed('Triage summary **two**', peer))}, queued:true, "
               f"queue_id:peerRow.dataset.id}})")
     page.wait_for("view.waiting.length === 1")
     assert page.eval("!document.querySelector('#outbox .session-messages')")
     you = "[...log.querySelectorAll('.you.from-session')].at(-1)"
     note = page.eval(f"{you}.querySelector('.sender-note').textContent")
-    assert note.startswith("received from another session · ")
+    assert note.startswith("sent a message · ")
     assert page.eval(f"{you}.querySelector('.tag').textContent") == f"{peer[0]}Session {peer}{note}"
     page.eval("loadOverview().then(() => true)")
     assert page.eval(f"{you}.querySelector('.tag').textContent") == f"SSibling triage{note}"
@@ -560,6 +560,8 @@ def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(pag
     assert page.eval(f"{you}.querySelector('.text').textContent") == "Triage summary two"
     assert page.eval(f"!{you}.classList.contains('open') && getComputedStyle({you}.querySelector('.text')).whiteSpace")\
         == "nowrap"
+    assert not page.eval(f"{you}.querySelector('.sender-body').checkVisibility()")
     page.eval(f"{you}.click()")
-    assert page.eval(f"{you}.classList.contains('open') && getComputedStyle({you}.querySelector('.text')).whiteSpace")\
-        == "pre-wrap"
+    assert page.eval(f"{you}.classList.contains('open') && !{you}.querySelector('.text').checkVisibility()")
+    assert page.eval(f"{you}.querySelector('.sender-body').checkVisibility()")
+    assert page.eval(f"{you}.querySelector('.sender-body strong').textContent") == "two"
