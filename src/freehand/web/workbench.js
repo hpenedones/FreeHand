@@ -262,8 +262,12 @@
         button(tr("Try again", "重试"), () => open(key)));
     }
   }
-  // Spending through the period as one rising line: what was spent by each day, each session counted whole on the
-  // day it was last used (by month for all time). A shape of the spending, not an invoice.
+  // A session's spending from `from` until `to`, by the hour it happened: [hour, cost, input, output] each. A row
+  // without hours (an older server) counts whole at the moment it was last used.
+  const spentBetween = (s, from, to = Infinity) =>
+    (s.spending || [[s.updated, s.cost || 0, s.input || 0, s.output || 0]]).filter(([t]) => t >= from && t < to);
+  // Spending through the period: what was spent each day, on the day it was spent (by month for the year). A shape
+  // of the spending, not an invoice.
   const money = (n) => n > 0 && n < 0.01 ? "<$0.01"
     : `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   function usageBuckets(found, period) {
@@ -283,8 +287,10 @@
     }
     const at = new Map(buckets.map((b) => [b.key, b]));
     for (const s of found) {
-      const b = at.get(key(s.updated));
-      if (b) b.cost += s.cost || 0;
+      for (const [t, cost] of s.hours) {
+        const b = at.get(key(t));
+        if (b) b.cost += cost;
+      }
     }
     let sum = 0;
     for (const b of buckets) { sum += b.cost; b.total = sum; }
@@ -1108,14 +1114,17 @@
       const result = el("div", "usage-result"), draw = () => {
         periods.querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", PERIODS[i][0] === period));
         const from = since(period);
-        const found = data.items.filter((s) => s.updated >= from && mine(s));
+        // each session as much of it as fell in the period: money spent before counts on its own day
+        const add = (hours, i) => hours.reduce((n, h) => n + h[i], 0);
+        const found = data.items.filter(mine).map((s) => ({ ...s, hours: spentBetween(s, from) }))
+          .filter((s) => s.hours.length)
+          .map((s) => ({ ...s, cost: add(s.hours, 1), input: add(s.hours, 2), output: add(s.hours, 3) }));
         const cost = found.reduce((n, s) => n + (s.cost || 0), 0);
         // the same stretch of the period before, so "up 30%" compares like with like
         let change = null;
         {
           const start = since(period, 1), stop = period === "week" ? from : start + (Date.now() / 1000 - from);
-          const earlier = data.items.filter((s) => s.updated >= start && s.updated < stop && mine(s))
-            .reduce((n, s) => n + (s.cost || 0), 0);
+          const earlier = data.items.filter(mine).reduce((n, s) => n + add(spentBetween(s, start, stop), 1), 0);
           if (earlier > 0) change = cost / earlier - 1;
         }
 
