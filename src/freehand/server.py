@@ -35,8 +35,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      workbench)
+from freehand import (__version__, attachments, connections, correspondence, export, mcp, modelicons, session, ui,
+                      usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history, session_locked, session_status
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
@@ -1411,6 +1411,20 @@ class Handler(BaseHTTPRequestHandler):
                 preview = {"files": [], "off": "Another conversation is working in this folder. "
                            "Only the conversation will be undone."}
             self.json(preview)
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "correspondence":
+            c = hub.controller(parts[2])
+
+            def waiting(sid: str) -> list[dict[str, Any]]:
+                peer = hub.controllers.get(sid)
+                if peer is None:
+                    return []
+                with peer.lock:
+                    return list(peer.waiting)
+
+            found = correspondence.conversations(c.dir, waiting(c.dir.name), waiting)
+            for peer in found:
+                peer["busy"] = bool(getattr(hub.controllers.get(peer["id"]), "busy", False))
+            self.json({"conversations": found})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "context":
             self.json(hub.controller(parts[2]).context())
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "export":

@@ -1350,6 +1350,14 @@ function userNode(ev) {
   if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
     node.append(el("span", "text", message.text));
   }
+  if (sender) {
+    // Folded to its first line: a coordinating session can get dozens of these between the person's own messages.
+    node.title = "Click to show all or less";
+    node.addEventListener("click", (e) => {
+      if (e.target.closest("button, a, img") || String(getSelection())) return;
+      node.classList.toggle("open");
+    });
+  }
   // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
   const action = (name, title, act, cls = "") => {
@@ -5583,8 +5591,14 @@ async function attachStored(names) {
 let sessionGroup = null;
 function sessionGroupNode() {
   if (sessionGroup) return sessionGroup;
-  sessionGroup = el("details", "session-messages");
-  sessionGroup.append(el("summary"), el("div", "session-list"));
+  sessionGroup = el("div", "session-messages");
+  const details = el("details");
+  details.append(el("summary"), el("div", "session-list"));
+  const show = el("button", "link", "show all");
+  show.type = "button";
+  show.title = "Every message exchanged with other sessions, in the side panel";
+  show.addEventListener("click", guard(showCorrespondence));
+  sessionGroup.append(details, show);
   return sessionGroup;
 }
 function placeChildren(parent, nodes) {
@@ -5606,6 +5620,7 @@ function syncOutbox() {
     placeChildren(box, own);
   }
   box.hidden = !view.waiting.length;
+  refreshCorrespondence();
 }
 
 function removeWaiting(ev) {
@@ -6603,6 +6618,63 @@ function openDrawer(kind, title, tools, body) {
   restoreReading(reading);
   $("app").classList.remove("nav");
   drawSideButtons();
+}
+
+// ---- the messages this conversation exchanged with other sessions ------------------------------------------------
+let correspondenceTimer = 0;
+function refreshCorrespondence() {
+  if (view.drawer !== "sessions") return;
+  clearTimeout(correspondenceTimer);
+  correspondenceTimer = setTimeout(guard(showCorrespondence), 300);
+}
+async function showCorrespondence() {
+  const sid = view.session;
+  if (!sid) {
+    openDrawer("sessions", "Sessions", [], [panelEmpty("group", "No conversation is open")]);
+    return;
+  }
+  const { conversations } = await api(`/api/sessions/${sid}/correspondence`);
+  if (view.session !== sid) return;
+  // A refresh while reading must not collapse what was opened or jump back to the top.
+  const old = $("drawer-body"), wasOpen = view.drawer === "sessions";
+  const opened = new Set(wasOpen ? [...old.querySelectorAll(".peer-msg.open")].map((n) => n.dataset.key) : []);
+  const scroll = wasOpen ? old.scrollTop : 0;
+  const body = conversations.length ? conversations.map((c) => correspondenceNode(c, opened))
+    : [panelEmpty("group", "No messages with other sessions",
+      "What this conversation sends to other sessions, and what they send back, appears here.")];
+  openDrawer("sessions", "Sessions", [], body);
+  $("drawer-body").scrollTop = scroll;
+}
+function correspondenceNode(c, opened) {
+  const box = el("section", "peer");
+  const head = el("header", "peer-head");
+  const name = el("button", "link peer-name", c.title || c.id);
+  name.type = "button";
+  name.title = "Open this session";
+  name.addEventListener("click", () => guard(openSession)(c.id));
+  head.append(name);
+  if (c.busy) head.append(el("span", "peer-busy", "working"));
+  head.append(el("span", "peer-id", c.id));
+  box.append(head);
+  c.messages.forEach((m, i) => {
+    const node = el("div", `peer-msg ${m.dir}` + (m.waiting ? " waiting" : ""));
+    node.dataset.key = `${c.id}:${i}`;
+    if (opened.has(node.dataset.key)) node.classList.add("open");
+    const meta = m.waiting ? (m.dir === "out" ? "Sent, not read yet" : "Received, waiting for the model")
+      : `${m.dir === "out" ? "Sent" : "Received"} · ${clockTime(m.ts * 1000)}`;
+    node.append(el("div", "peer-meta", meta));
+    const text = el("div", "peer-text");
+    text.innerHTML = markdown(m.text);
+    text.title = "Click to show all or less";
+    text.addEventListener("click", (e) => { if (!e.target.closest("a")) node.classList.toggle("open"); });
+    node.append(text);
+    if (m.waiting && m.queue_id) {
+      const full = view.waiting.find((n) => n.dataset.id === m.queue_id)?.dataset.text || m.text;
+      node.append(discardButton({ text: full, id: m.queue_id }));
+    }
+    box.append(node);
+  });
+  return box;
 }
 
 // an empty panel says what would be there, and how it gets there, in the middle of the space it would fill

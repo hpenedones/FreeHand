@@ -502,31 +502,45 @@ def signed(text, sid="20261215-122257-a1dad8"):
     return f'{text}\n\n[Message from Freehand session {sid}. To reply: ~/x/child.py send {sid} "..."]'
 
 
-def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(page, queued_session):
+def test_messages_from_other_sessions_fold_into_one_row_and_can_be_discarded(page, queued_session, tmp_path):
+    peer = session.create(tmp_path, interactive=True).name
+    session.set_title(session.sessions_dir() / peer, "Sibling triage")
     queue_text(page, "My own follow-up")
-    page.eval(f"input.value={json.dumps(signed('Triage summary one'))}; send('queue').then(() => true)")
-    page.eval(f"input.value={json.dumps(signed('Triage summary two'))}; send('queue').then(() => true)")
+    page.eval(f"input.value={json.dumps(signed('Triage summary one', peer))}; send('queue').then(() => true)")
+    page.eval(f"input.value={json.dumps(signed('Triage summary two', peer))}; send('queue').then(() => true)")
     page.wait_for("view.waiting.length === 3")
     assert page.eval("[...$('outbox').children].map(n => n.className)") == ["note queued", "session-messages"]
     group = "document.querySelector('#outbox .session-messages')"
-    assert page.eval(f"!{group}.open && {group}.querySelector('summary').textContent") == \
+    assert page.eval(f"!{group}.querySelector('details').open && {group}.querySelector('summary').textContent") == \
         "2 messages from other sessions, waiting for the model"
-    assert page.eval(f"[...{group}.querySelectorAll('.link')].map(b => b.textContent)") == ["discard", "discard"]
+    assert page.eval(f"[...{group}.querySelectorAll('.link')].map(b => b.textContent)") == \
+        ["discard", "discard", "show all"]
     assert page.eval(f"{group}.querySelector('.queue-preview').textContent") == "Triage summary one"
     assert page.eval("$('outbox').children[0].querySelector('.link').textContent") == "take back"
-    ui.click(page, "#outbox .session-messages > summary")
+    ui.click(page, "#outbox .session-messages summary")
     ui.click(page, "#outbox .session-messages .from-session .link")
     page.wait_for("view.waiting.length === 2")
     assert page.eval("input.value") == ""
     assert [e["text"] for e in queued_session.state()["queued_messages"]] == \
-        ["My own follow-up", signed("Triage summary two")]
-    assert page.eval(f"{group}.open && {group}.querySelector('summary').textContent") == \
+        ["My own follow-up", signed("Triage summary two", peer)]
+    assert page.eval(f"{group}.querySelector('details').open && {group}.querySelector('summary').textContent") == \
         "1 message from other sessions, waiting for the model"
+    ui.click(page, "#outbox .session-messages > .link")
+    page.wait_for("view.drawer === 'sessions' && !!document.querySelector('#drawer-body .peer')")
+    assert page.eval("document.querySelector('.peer-name').textContent") == "Sibling triage"
+    assert page.eval("[...document.querySelectorAll('.peer-msg')].map(n => [n.className, n.textContent])") == [
+        ["peer-msg in waiting", "Received, waiting for the modelTriage summary twodiscard"]]
+    assert page.eval("document.querySelector('.drawer-tabs [aria-current=true]').textContent") == "Sessions"
     page.eval("window.sessionRow = view.waiting[1]")
-    page.eval(f"show({{type:'user', text:{json.dumps(signed('Triage summary two'))}, queued:true, "
+    page.eval(f"show({{type:'user', text:{json.dumps(signed('Triage summary two', peer))}, queued:true, "
               f"queue_id:sessionRow.dataset.id}})")
     page.wait_for("view.waiting.length === 1")
     assert page.eval("!document.querySelector('#outbox .session-messages')")
     you = "[...log.querySelectorAll('.you.from-session')].at(-1)"
-    assert page.eval(f"{you}.querySelector('.tag').textContent") == "From session 20261215-122257-a1dad8"
+    assert page.eval(f"{you}.querySelector('.tag').textContent") == f"From session {peer}"
     assert page.eval(f"{you}.querySelector('.text').textContent") == "Triage summary two"
+    assert page.eval(f"!{you}.classList.contains('open') && getComputedStyle({you}.querySelector('.text')).whiteSpace")\
+        == "nowrap"
+    page.eval(f"{you}.click()")
+    assert page.eval(f"{you}.classList.contains('open') && getComputedStyle({you}.querySelector('.text')).whiteSpace")\
+        == "pre-wrap"

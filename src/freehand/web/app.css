@@ -409,6 +409,13 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
        overflow-wrap: anywhere; }
 .you:first-child { margin-top: 10px; }
 .you.queued { border-style: dashed; }
+/* Another session wrote it, not the person: set apart from their own messages, on the other side. */
+.you.from-session { background: transparent; border-color: var(--hair); border-left: 3px solid var(--violet);
+  border-radius: 4px 12px 12px 4px; color: var(--muted); margin-right: 15%; }
+.you.from-session .tag { color: var(--violet); margin-bottom: 4px; }
+.you.from-session { cursor: pointer; margin-top: 12px; margin-bottom: 14px; padding: 6px 12px; }
+.you.from-session:not(.open) > .text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.you.from-session:not(.open) > :is(.pics, .sent-files) { display: none; }
 .you .tag { display: block; font-size: 12px; color: var(--faint); }
 .note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .you .pics img, .note.queued .pics img { height: 84px; max-width: min(240px, 100%); object-fit: cover;
@@ -1875,9 +1882,9 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #outbox .queue-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 #outbox .queue-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding-left: 18px; }
 #outbox .link { flex-shrink: 0; }
-#outbox .session-messages > summary { color: var(--muted); }
+#outbox .session-messages { display: flex; align-items: flex-start; gap: 12px; color: var(--muted); line-height: 20px; }
 #outbox .session-list { display: flex; flex-direction: column; padding-left: 18px; }
-#outbox .session-messages[open] > summary { position: static; width: auto; display: grid; }
+#outbox .session-messages > details[open] > summary { position: static; width: auto; display: grid; }
 #outbox .queue-body > .tag { display: block; color: var(--muted); margin-bottom: 4px; }
 #outbox .pics img { height: 64px; }
 

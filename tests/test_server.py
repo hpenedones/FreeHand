@@ -1707,3 +1707,32 @@ def test_projects_expose_github_repo_url(project, tmp_path):
     assert by_path[str(repo.resolve())]["repo_url"] == "https://github.com/acme/widget"
     assert by_path[str(forked.resolve())]["repo_url"] == "https://github.com/me/tool"
     assert by_path[str(plain.resolve())]["repo_url"] is None
+
+
+def test_correspondence_lists_messages_both_ways_with_each_session_it_talks_to(client):
+    session.set_trust(client.hub.cwd, True)
+    a = client.hub.controller(client.request("/api/sessions", {})[1]["id"])
+    b = client.hub.controller(client.request("/api/sessions", {})[1]["id"])
+    stranger = client.hub.controller(client.request("/api/sessions", {})[1]["id"])
+
+    def sign(text, sid):
+        return f'{text}\n\n[Message from Freehand session {sid}. To reply: child.py send {sid} "..."]'
+
+    a.agent.journal("user", text="Coordinate the siblings")
+    a.agent.journal("tool_call", tool="bash", args=json.dumps({"command": f"child.py send {b.dir.name} 'status?'"}))
+    b.agent.journal("user", text=sign("status?", a.dir.name))
+    time.sleep(0.01)                                   # journal times are in milliseconds
+    a.agent.journal("user", text=sign("All green", b.dir.name), queued=True)
+    stranger.agent.journal("user", text="Unrelated work")
+    session.set_title(b.dir, "Sibling B")
+    a.waiting.append({"id": "q1", "text": sign("One more thing", b.dir.name), "mode": "queue", "images": []})
+
+    status, data = client.request(f"/api/sessions/{a.dir.name}/correspondence")
+    assert status == 200
+    assert [c["id"] for c in data["conversations"]] == [b.dir.name]
+    assert [(m["dir"], m["text"], bool(m.get("waiting"))) for m in data["conversations"][0]["messages"]] == [
+        ("out", "status?", False), ("in", "All green", False), ("in", "One more thing", True)]
+    assert data["conversations"][0]["title"] == "Sibling B"
+    status, data = client.request(f"/api/sessions/{b.dir.name}/correspondence")
+    assert [(m["dir"], m["text"], bool(m.get("waiting"))) for m in data["conversations"][0]["messages"]] == [
+        ("in", "status?", False), ("out", "All green", False), ("out", "One more thing", True)]
