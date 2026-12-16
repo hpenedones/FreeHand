@@ -336,11 +336,32 @@ const capture = createQuickCapture({
   },
   onNotify(note) { void notices.show(note); },
 });
-ipcMain.handle("capture-load", (event) => capture.handleLoad(event.sender));
-ipcMain.handle("capture-screenshot", (event) => capture.handleScreenshot(event.sender));
-ipcMain.handle("capture-submit", (event, payload) => capture.handleSubmit(event.sender, payload));
-ipcMain.on("capture-hide", (event) => capture.handleHide(event.sender));
-ipcMain.on("capture-resize", (event, height) => capture.handleResize(event.sender, height));
+// The capture window only ever shows its own page; one it was navigated to elsewhere must not reach these.
+const capturePage = path.join(__dirname, "capture.html");
+function captureTrusted(event) {
+  try { return require("node:url").fileURLToPath(event?.senderFrame?.url || "") === capturePage; } catch { return false; }
+}
+function assertCaptureTrusted(event) {
+  if (!captureTrusted(event)) throw new Error("Untrusted quick-capture request");
+}
+ipcMain.handle("capture-load", (event) => {
+  assertCaptureTrusted(event);
+  return capture.handleLoad(event.sender);
+});
+ipcMain.handle("capture-screenshot", (event) => {
+  assertCaptureTrusted(event);
+  return capture.handleScreenshot(event.sender);
+});
+ipcMain.handle("capture-submit", (event, payload) => {
+  assertCaptureTrusted(event);
+  return capture.handleSubmit(event.sender, payload);
+});
+ipcMain.on("capture-hide", (event) => {
+  if (captureTrusted(event)) capture.handleHide(event.sender);
+});
+ipcMain.on("capture-resize", (event, height) => {
+  if (captureTrusted(event)) capture.handleResize(event.sender, height);
+});
 ipcMain.on("attention", (event) => {                 // a turn ended while the person was looking elsewhere
   if (!trusted(event) || !win || win.isFocused()) return;
   unseenTurns += 1;

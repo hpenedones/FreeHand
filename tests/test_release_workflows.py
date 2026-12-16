@@ -130,6 +130,8 @@ def test_desktop_main_ipc_handlers_validate_trusted_sender():
     for channel, body in blocks:
         if channel.startswith("notice-"):
             assert "event.sender" in body, channel
+        elif channel.startswith("capture-"):
+            assert "captureTrusted(event)" in body or "assertCaptureTrusted(event)" in body, channel
         else:
             assert "trusted(event)" in body or "assertTrusted(event)" in body, channel
 
