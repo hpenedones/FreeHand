@@ -980,6 +980,24 @@ function markdown(source) {
     if ((j === i ? rest : lines[j]).slice(end + close.length).trim()) return { end: j, text: !bare };
     return { end: j, html: mathHtml(body.join("\n") + (bare ? close : ""), true, true) };
   };
+  // A table from line i: where it ends and its html, or null when no header and separator start there.
+  const tableAt = (i) => {
+    if (!/^\s*\|.*\|\s*$/.test(lines[i]) || !/^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(lines[i + 1] || "")) return null;
+    const head = cells(lines[i]);
+    const rows = [];
+    let j = i + 2;
+    // Accept an incomplete final row starting with "|" so streaming cells stay inside the table without flickering.
+    for (; j < lines.length && (/^\s*\|.*\|\s*$/.test(lines[j])
+      || (j === lines.length - 1 && /^\s*\|/.test(lines[j]))); j++) {
+      const r = cells(lines[j]);
+      while (r.length < head.length) r.push("");
+      rows.push(r);
+    }
+    return { end: j - 1, html: '<div class="table"><table><thead><tr>'
+      + head.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>"
+      + rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>").join("")
+      + "</tbody></table></div>" };
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const fence = line.match(/^\s*(```+|~~~+)\s*([\w+#.-]*)/);
@@ -1003,22 +1021,11 @@ function markdown(source) {
     } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
       flush();
       out.push("<hr>");
-    } else if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(lines[i + 1] || "")) {
+    } else if (tableAt(i)) {
       flush();
-      const head = cells(line);
-      const rows = [];
-      // Accept an incomplete final row starting with "|" so streaming cells stay inside the table without flickering.
-      for (i += 2; i < lines.length && (/^\s*\|.*\|\s*$/.test(lines[i])
-        || (i === lines.length - 1 && /^\s*\|/.test(lines[i]))); i++) {
-        const r = cells(lines[i]);
-        while (r.length < head.length) r.push("");
-        rows.push(r);
-      }
-      i--;
-      out.push('<div class="table"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join("")
-               + "</tr></thead><tbody>"
-               + rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>").join("")
-               + "</tbody></table></div>");
+      const shown = tableAt(i);
+      out.push(shown.html);
+      i = shown.end;
     } else if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
       flush();
       const stack = [];                                 // open lists, by the indent of their items
@@ -1043,6 +1050,8 @@ function markdown(source) {
           }
           const shown = displayMath(i);               // display math in an item, indented with it
           if (shown && shown.html) { html += shown.html; i = shown.end; continue; }
+          const table = tableAt(i);                   // a table in an item, indented with it
+          if (table) { html += table.html; i = table.end; continue; }
           html += "<br>" + inline(lines[i].trim());   // an indented line goes on with the item above it
           continue;
         }

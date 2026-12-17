@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from html import escape
+import re
 import subprocess
 import threading
 from types import SimpleNamespace
@@ -430,6 +431,13 @@ def test_streaming_markdown_table_row_never_pops_out_or_changes_column_count():
         assert "<p>" not in html, f"row popped out into <p> at prefix {row[:n]!r}: {html}"
         tbody = html.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
         assert tbody.count("<td>") == 3, f"expected 3 cells at prefix {row[:n]!r}: {tbody}"
+
+
+def test_a_table_indented_under_a_list_item_is_a_table_in_that_item():
+    html = markdown("- **Runs:**\n  | Run | FoM |\n  |---|---|\n  | `a1` | 0.6 |\n  | `b2` | 0.7 |\n- Next")
+    assert "|" not in html
+    assert re.search(r"<li><strong>Runs:</strong><div class=\"table\"><table><thead><tr><th>Run</th><th>FoM</th>"
+                     r".*<td><code>b2</code></td><td>0.7</td></tr></tbody></table></div></li><li>Next</li>", html)
 
 
 def test_svg_code_block_renders_sandboxed_img_preview_with_source_toggle():
