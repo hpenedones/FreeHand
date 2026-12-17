@@ -1524,6 +1524,8 @@ def test_start_review_session_from_pr_url_and_session_id(project, monkeypatch):
     assert status == 200, res
     assert res["kind"] == "review" and res["title"] == "Review demo#42"
     assert sent[-1][0] == res["id"] and "gh pr diff" in sent[-1][1] and "child.py send" not in sent[-1][1]
+    pr_prompt = sent[-1][1]
+    assert "1. Intent:" in pr_prompt and "reinvent" in pr_prompt and "6. Any security" in pr_prompt
 
     # 2. From another session's ID (using a unique suffix)
     project.request("/api/trust", {"cwd": str(project.hub.cwd), "trusted": True})
@@ -1535,6 +1537,7 @@ def test_start_review_session_from_pr_url_and_session_id(project, monkeypatch):
     assert status == 200, res2
     assert res2["kind"] == "review" and "WIP feature" in res2["title"]
     assert sent[-1][0] == res2["id"] and target_id in sent[-1][1] and "git diff" in sent[-1][1]
+    assert "1. Intent:" in sent[-1][1] and "2. Approach:" in sent[-1][1]
 
     # 3. Unknown target returns 400
     assert project.request("/api/review", {"target": "not-a-real-session-or-pr"})[0] == 400

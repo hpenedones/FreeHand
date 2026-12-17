@@ -76,6 +76,16 @@ PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", 
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True), "worktree_default": (None, False, True)}
+REVIEW_POINTS = (
+    "Provide a concise, high-signal code review covering:\n"
+    "1. Intent: what problem the change is trying to solve, explained in plain words\n"
+    "2. Approach: question its assumptions. Is the problem worth solving, is this the right solution, could "
+    "something simpler work, and does it reinvent something an existing library or tool already does?\n"
+    "3. Correctness bugs, edge cases, or regressions\n"
+    "4. Design, architecture, or maintainability issues\n"
+    "5. Missing tests or verification gaps\n"
+    "6. Any security, performance, or operational risks\n\n"
+)
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
@@ -597,12 +607,8 @@ class Hub:
                 f"Review GitHub PR {url} ({owner}/{repo}#{num}).\n\n"
                 f"Inspect the PR description, full diff (`gh pr view {url}` and `gh pr diff {url}`), "
                 "and surrounding code for context.\n"
-                "Provide a concise, high-signal code review covering:\n"
-                "1. Correctness bugs, edge cases, or regressions\n"
-                "2. Design, architecture, or maintainability issues\n"
-                "3. Missing tests or verification gaps\n"
-                "4. Any security, performance, or operational risks\n\n"
-                "Do not modify files, commit, or post comments on GitHub unless asked."
+                + REVIEW_POINTS
+                + "Do not modify files, commit, or post comments on GitHub unless asked."
                 + parent_note
             )
             c.send(correspondence.sign(prompt, parent) if parent else prompt, mode="queue")
@@ -636,12 +642,8 @@ class Hub:
             f"{where}\n"
             "Inspect both committed changes on the branch against the base branch (`git log`, `git diff main...HEAD`) "
             "and any uncommitted local changes (`git status`, `git diff`).\n"
-            "Provide a concise, high-signal code review covering:\n"
-            "1. Correctness bugs, edge cases, or regressions\n"
-            "2. Design, architecture, or maintainability issues\n"
-            "3. Missing tests or verification gaps\n"
-            "4. Any security, performance, or operational risks\n\n"
-            "Do not modify files, commit, or push unless asked."
+            + REVIEW_POINTS
+            + "Do not modify files, commit, or push unless asked."
             + parent_note
         )
         c.send(correspondence.sign(prompt, parent) if parent else prompt, mode="queue")
