@@ -17,6 +17,7 @@ from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
 from freehand import server, session
+from freehand.runtime import auth
 
 
 class Client:
@@ -994,6 +995,25 @@ def test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders(pro
     (cwd / "plots" / "run1").mkdir(parents=True)
     (cwd / "plots" / "run1" / "parity.png").write_bytes(png)
     assert project.raw(at + urllib.parse.quote("\u2026/run1/parity.png"))[1] == png  # elided, as replies shorten it
+
+
+def test_a_clicked_picture_may_come_from_outside_the_session_folders(project, tmp_path, monkeypatch):
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
+                           "rkJggg==")
+    # tmp_path lies in the temp folder, which replies may show from; narrow that so its sibling is truly elsewhere.
+    monkeypatch.setattr(server.tempfile, "gettempdir", lambda: str(project.hub.cwd))
+    elsewhere = tmp_path / "elsewhere" / "plot.png"
+    elsewhere.parent.mkdir()
+    elsewhere.write_bytes(png)
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    at = f"/api/sessions/{sid}/file?path={urllib.parse.quote(str(elsewhere))}"
+    assert project.request(at)[0] == 404                                       # shown in a reply: refused
+    assert project.raw(at + "&clicked=1")[1] == png                            # clicked by the person: shown
+    secret = auth.home() / "auth.json"
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    secret.write_bytes(png)
+    assert project.request(f"/api/sessions/{sid}/file?path={urllib.parse.quote(str(secret))}&clicked=1")[0] == 404
 
 
 def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path):

@@ -26,9 +26,9 @@ def reply_images(page, tmp_path, monkeypatch):
     requests = []
     original = Controller.image_file
 
-    def read_image(controller, path):
+    def read_image(controller, path, **kwargs):
         requests.append(path)
-        return original(controller, path)
+        return original(controller, path, **kwargs)
 
     monkeypatch.setattr(Controller, "image_file", read_image)
     session.set_trust(tmp_path, True)
@@ -104,10 +104,10 @@ def test_pending_image_request_survives_more_streamed_text(page, reply_images, m
     started, release = threading.Event(), threading.Event()
     original = Controller.image_file
 
-    def delayed(controller, path):
+    def delayed(controller, path, **kwargs):
         started.set()
         assert release.wait(10), "test did not release the image request"
-        return original(controller, path)
+        return original(controller, path, **kwargs)
 
     monkeypatch.setattr(Controller, "image_file", delayed)
     try:

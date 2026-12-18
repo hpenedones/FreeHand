@@ -1157,15 +1157,16 @@ class Controller:
 
     IMAGE_FILE_MAX = 20_000_000
 
-    def image_file(self, raw: str) -> tuple[bytes, str]:
+    def image_file(self, raw: str, *, clicked: bool = False) -> tuple[bytes, str]:
         """An image the model shows in a reply (`![...](path)`): read for the page, but only an image (by its bytes),
         and only from the working directory, its Git worktrees, the session or the temp directories, so a reply
-        cannot put an unrelated file of the machine on the page."""
+        cannot put an unrelated file of the machine on the page. A picture the person *clicked* may come from anywhere
+        readable, as a clicked text file may: the page, not the reply, asks for that."""
         from freehand.runtime.agent import image_mime
         from freehand.server import ApiError, linked_file
         # The same resolution as a clicked file link, so an elided `…/a/b.png` previews as well as it opens.
         try:
-            path = linked_file(self, raw)
+            path = linked_file(self, raw, allow_outside=clicked)
         except ApiError:
             raise ApiError(404, "No such image here.") from None
         if path.stat().st_size > self.IMAGE_FILE_MAX:

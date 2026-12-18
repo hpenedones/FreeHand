@@ -2518,10 +2518,12 @@ function previewIcon(name, label, action) {
   button.addEventListener("click", action);
   return button;
 }
+// Only a path the person clicked may load from outside the session's folders; reply images never send this flag.
+const clickedImageURL = (sid, path) => authURL(`/api/sessions/${sid}/file?path=${encodeURIComponent(path)}&clicked=1`);
 function previewFile(sid, path) {
   if (sid !== view.session) return;
   if (isImagePath(path)) {
-    void showPicture(authURL(`/api/sessions/${sid}/file?path=${encodeURIComponent(path)}`), baseName(path), path);
+    void showPicture(clickedImageURL(sid, path), baseName(path), path);
     return;
   }
   drawerRequest++;
@@ -2554,7 +2556,7 @@ function drawFilePreview() {
     activeFile = fileTabs.filter((t) => t.sid === tab.sid).at(-1) || null;
     if (activeFile) drawFilePreview(); else closeDrawer();
     const { path, name } = tab.data;
-    void showPicture(authURL(`/api/sessions/${tab.sid}/file?path=${encodeURIComponent(path)}`), name, path);
+    void showPicture(clickedImageURL(tab.sid, path), name, path);
     return;
   }
   const focusTabs = $("drawer-tools").contains(document.activeElement);
