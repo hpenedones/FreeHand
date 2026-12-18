@@ -991,6 +991,9 @@ def test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders(pro
     assert project.request(at + "notes.txt")[0] == 404                        # not an image
     assert project.request(at + urllib.parse.quote("/etc/hosts"))[0] == 404   # anywhere else: nothing
     assert project.request(at + "../../../etc/hosts")[0] == 404
+    (cwd / "plots" / "run1").mkdir(parents=True)
+    (cwd / "plots" / "run1" / "parity.png").write_bytes(png)
+    assert project.raw(at + urllib.parse.quote("\u2026/run1/parity.png"))[1] == png  # elided, as replies shorten it
 
 
 def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path):
