@@ -5314,8 +5314,11 @@ function backlogStep(older) {
   const next = backlog.at + (older ? 1 : -1);
   if (next >= backlog.list.length) return false;
   backlog.at = next;
-  setInput(next < 0 ? backlog.draft : backlog.list[next]);
+  // The caret lands where the same key goes on, so ↑ ↑ ↑ walks back past many-line messages without climbing them.
+  const text = next < 0 ? backlog.draft : backlog.list[next];
+  setInput(text, older ? 0 : text.length);
   grow();
+  if (older) input.scrollTop = 0;
   backlog.at = next;
   return true;
 }

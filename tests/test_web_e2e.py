@@ -796,15 +796,13 @@ def test_web_e2e_up_and_down_go_through_sent_messages_and_back_to_the_draft(tmp_
         _press(chrome_page, "ArrowUp", 38)                  # a draft is left only from its start: first the caret
         assert chrome_page.eval(value) == "unfinished" and chrome_page.eval("input.selectionStart") == 0
         _press(chrome_page, "ArrowUp", 38)
-        assert chrome_page.eval(value) == "second\nmessage"
-        _press(chrome_page, "ArrowUp", 38)                  # the caret is on its last line: it moves up a line
-        assert chrome_page.eval(value) == "second\nmessage"
-        _press(chrome_page, "ArrowUp", 38)
+        assert chrome_page.eval(value) == "second\nmessage" and chrome_page.eval("input.selectionStart") == 0
+        _press(chrome_page, "ArrowUp", 38)                  # recalled with the caret at its start: on at once
         assert chrome_page.eval(value) == "first message"
         _press(chrome_page, "ArrowUp", 38)                  # nothing older
         assert chrome_page.eval(value) == "first message"
-        _press(chrome_page, "ArrowDown", 40)
-        assert chrome_page.eval(value) == "second\nmessage"
+        _press(chrome_page, "ArrowDown", 40)                # and going newer, at its end: ↓ goes on at once too
+        assert chrome_page.eval(value) == "second\nmessage" and chrome_page.eval("input.selectionStart") == 14
         _press(chrome_page, "ArrowDown", 40)
         assert chrome_page.eval(value) == "unfinished"
         # another session: its own messages come first, then this browser's from elsewhere
